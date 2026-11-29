@@ -545,6 +545,7 @@ reason, in its configuration. Codes are stable identifiers; reasons are not.
 | --- | --- | --- |
 | `structure-unsupported-engine` | error | The engine minor has no adapter. |
 | `structure-unknown-key` | error | STRUCTURE returned a key the adapter does not map. |
+| `field-path-ambiguous` | error | STRUCTURE returned repeated definitions without a provable effective field. |
 | `kind-unrecognized` | error | A kind string could not be parsed; the kind becomes `unknown`. |
 | `param-value-nondeterministic` | error | `surrealkit compile`: a `DEFINE PARAM` stored a different value when defined again (`time::now()`, `rand::*`), so the document would change on every run. |
 | `compile-engine-mismatch` | error | `surrealkit compile`: `[typegen] engine` names an engine minor other than the embedded one, so the document describes the embedded engine's behaviour. |

@@ -87,6 +87,61 @@ fn compile_applies_modules_in_dependency_order_without_connecting() {
 }
 
 #[test]
+fn compile_preserves_explicit_wildcards_over_literal_object_subfields() {
+	let tmp = tempfile::TempDir::new().expect("tempdir");
+	write(
+		&tmp.path().join("database/schema/inventory.surql"),
+		"DEFINE TABLE inventory SCHEMAFULL;
+		 DEFINE FIELD after ON inventory TYPE { tags: array<string>, links: array<object>, `odd.name`: array<string> };
+		 DEFINE FIELD after.tags ON inventory TYPE array<string>;
+		 DEFINE FIELD after.tags.* ON inventory TYPE string;
+		 DEFINE FIELD after.`odd.name` ON inventory TYPE array<string>;
+		 DEFINE FIELD after.`odd.name`.* ON inventory TYPE string;
+		 DEFINE FIELD after.links ON inventory TYPE array<object>;
+		 DEFINE FIELD after.links.* ON inventory TYPE object ASSERT $value != NONE;
+		 DEFINE FIELD after.links.*.id ON inventory TYPE string;",
+	);
+
+	let (code, text) = surrealkit(tmp.path(), &["compile", "--out", "schema.json"]);
+	assert_eq!(code, Some(0), "{text}");
+	let json = fs::read_to_string(tmp.path().join("schema.json")).expect("schema.json");
+	let doc: serde_json::Value = serde_json::from_str(&json).expect("schema document");
+	assert_eq!(doc["provenance"]["engine"]["mode"], "embedded");
+	let fields = doc["tables"][0]["fields"].as_array().expect("fields");
+
+	for (name, assertion) in [("tags", None), ("links", Some("$value != NONE")), ("odd.name", None)]
+	{
+		let path = serde_json::json!(["after", name, "*"]);
+		let matches: Vec<_> = fields.iter().filter(|field| field["path"] == path).collect();
+		assert_eq!(matches.len(), 1, "expected one field at {path}: {matches:?}");
+		let field = matches[0];
+		assert_eq!(field["assert"]["expr"].as_str(), assertion);
+	}
+
+	let descendant = serde_json::json!(["after", "links", "*", "id"]);
+	assert!(fields.iter().any(|field| field["path"] == descendant));
+}
+
+#[test]
+fn compile_rejects_wildcards_with_conflicting_assertions() {
+	let tmp = tempfile::TempDir::new().expect("tempdir");
+	write(
+		&tmp.path().join("database/schema/inventory.surql"),
+		"DEFINE TABLE inventory SCHEMAFULL;
+		 DEFINE FIELD after ON inventory TYPE object;
+		 DEFINE FIELD after.links.* ON inventory TYPE object ASSERT $value != NONE;
+		 DEFINE FIELD after.links ON inventory TYPE array<object>;
+		 DEFINE FIELD OVERWRITE after.links.* ON inventory TYPE object ASSERT type::is_object($value);
+		 DEFINE FIELD after.links.*.id ON inventory TYPE string;",
+	);
+
+	let (code, text) = surrealkit(tmp.path(), &["compile", "--out", "schema.json"]);
+	assert_eq!(code, Some(1), "{text}");
+	assert!(text.contains("field-path-ambiguous at inventory.after.links.*"), "{text}");
+	assert!(!tmp.path().join("schema.json").exists());
+}
+
+#[test]
 fn compile_check_reports_drift_and_writes_nothing() {
 	let tmp = tempfile::TempDir::new().expect("tempdir");
 	write_project(tmp.path(), true);
