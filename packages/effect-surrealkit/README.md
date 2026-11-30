@@ -3182,7 +3182,7 @@ record IDs, and nested lists and objects.
 
 | Capability | 4.0.1 embedded | 4.0.0 WebSocket | 4.0.0 HTTP | 3.3.4 WebSocket | 3.3.4 HTTP |
 | --- | --- | --- | --- | --- | --- |
-| JavaScript SDK | 3.0.0-alpha.3 | 3.0.0-alpha.3 | 3.0.0-alpha.3 | 3.0.0-alpha.3 | 3.0.0-alpha.3 |
+| JavaScript SDK | 3.0.0-alpha.4 | 3.0.0-alpha.4 | 3.0.0-alpha.4 | 3.0.0-alpha.4 | 3.0.0-alpha.4 |
 | `run` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `transaction` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `pipeline`, each statement | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
