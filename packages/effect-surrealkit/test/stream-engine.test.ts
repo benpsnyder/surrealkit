@@ -55,22 +55,27 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 	afterAll(async () => engine?.stop());
 
 	it('V6.1: the SDK streams the rows of a statement, then its end; the server time is the one the engine reports', async () => {
-		const rows: Array<unknown> = [];
-		const finished: Array<QueryChunk> = [];
-		for await (const chunk of engine.db.sdk.queryStream(
-			read.sql,
-		) as AsyncIterable<QueryChunk>) {
-			expect(chunk.statement).toBe(0);
-			if (chunk.kind === 'rows') rows.push(...chunk.rows);
-			else {
-				expect(chunk.kind).toBe('finished');
-				finished.push(chunk);
+		// HTTP does not stream: the stream is the whole answer, which has the server's time.
+		let serverTimed = true;
+		if (engine.transport !== 'http') {
+			const rows: Array<unknown> = [];
+			const finished: Array<QueryChunk> = [];
+			for await (const chunk of engine.db.sdk.queryStream(
+				read.sql,
+			) as AsyncIterable<QueryChunk>) {
+				expect(chunk.statement).toBe(0);
+				if (chunk.kind === 'rows') rows.push(...chunk.rows);
+				else {
+					expect(chunk.kind).toBe('finished');
+					finished.push(chunk);
+				}
 			}
+			expect(rows).toEqual(ordered);
+			expect(finished).toHaveLength(1);
+			// The embedded engine ends a streamed statement with no time; a server sends one.
+			serverTimed =
+				(finished[0] as { readonly time?: string }).time !== undefined;
 		}
-		expect(rows).toEqual(ordered);
-		expect(finished).toHaveLength(1);
-		// The embedded engine ends a streamed statement with no time; a server sends one.
-		const time = (finished[0] as { readonly time?: string }).time;
 		const client = makeClient(engine.db);
 		const [value, timings] = await run(
 			timed(Stream.runCollect(client.stream(read))),
@@ -84,13 +89,13 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 				statements: [{ statement: read.name, rows: 3 }],
 			},
 		]);
-		expect(timings[0]?.server !== undefined).toBe(time !== undefined);
+		expect(timings[0]?.server !== undefined).toBe(serverTimed);
 		expect(timings[0]?.statements[0]?.server !== undefined).toBe(
-			time !== undefined,
+			serverTimed,
 		);
 	});
 
-	it('yields the rows of the value slot before a later statement of the request ends', async () => {
+	it('yields the rows of the value slot before a later statement of the request ends, where the connection streams', async () => {
 		const statement = make({
 			...read,
 			sql: `${read.sql} SLEEP 1500ms;`,
@@ -102,7 +107,11 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 			Stream.runHead(makeClient(engine.db).stream(statement)),
 		);
 		expect(Option.getOrUndefined(first)).toEqual(ordered[0]);
-		expect(Date.now() - started).toBeLessThan(1000);
+		const elapsed = Date.now() - started;
+		// Over HTTP the rows come with the whole answer, after the SLEEP.
+		if (engine.transport === 'http')
+			expect(elapsed).toBeGreaterThanOrEqual(1400);
+		else expect(elapsed).toBeLessThan(1000);
 	});
 
 	it('V6.2: taking the first row aborts and consumes no more frames; the connection serves the next query', async () => {
