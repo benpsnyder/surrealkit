@@ -284,7 +284,9 @@ describe.skipIf(!engineConfigured)('pipelines on a disposable engine', () => {
 			Array.from({ length: 3 }, () =>
 				expect.objectContaining({
 					ok: false,
-					error: expect.objectContaining({ isNotExecuted: true }),
+					error: expect.objectContaining({
+						details: { kind: 'NotExecuted' },
+					}),
 				}),
 			),
 		);
@@ -384,7 +386,7 @@ describe.skipIf(!engineConfigured)('pipelines on a disposable engine', () => {
 		expect(failedAs(other)).toBeInstanceOf(StatementRequestError);
 		expect(failedAs(other)).toMatchObject({
 			statement: first.name,
-			cause: { isNotExecuted: true },
+			cause: { details: { kind: 'NotExecuted' } },
 		});
 		expect(failedAs(failed)).toBeInstanceOf(StatementConflict);
 		expect(failedAs(failed)).toMatchObject({ statement: injected.name });
