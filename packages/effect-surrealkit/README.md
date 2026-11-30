@@ -1,16 +1,26 @@
 # effect-surrealkit
 
 [Effect](https://effect.website) v4 schemas for SurrealDB values exactly as
-the JavaScript SDK (`surrealdb` 2.x) decodes and encodes them, an emitter
+the JavaScript SDK (`surrealdb` 3.0) decodes and encodes them, an emitter
 that turns a SurrealKit schema document v2 into typed Effect modules, and
 typed statements built from those modules.
 
 ```sh
-npm i effect-surrealkit effect@4.1.5 surrealdb@2.2.2
+npm i effect-surrealkit effect@4.1.7 surrealdb@3.0.0-alpha.3
 ```
 
-The peers are `effect` 4.1.5 or later and `surrealdb` 2.2.2 or later, and the
-package needs Node 22.21.1 or later where it runs on Node.
+The peers are `effect` 4.1.7 or later and `surrealdb` 3.0.0-alpha.3 or later
+(and `@surrealdb/node` 4 for the test kit's embedded engine), and the package
+needs Node 22.21.1 or later where it runs on Node.
+
+A statement of effect-surrealkit is also a typed statement of the SDK's
+protocol, version 1 (`"~surrealdb/statement": 1`, `text`, `bind`, `decode`,
+`classify`), so the SDK's own `execute` runs it with no adapter, a declared
+`THROW` failing as `StatementThrown`:
+
+```ts
+const value = yield* (yield* Surreal).execute(adults, { minimum: 18, city: 'Leeds' });
+```
 
 Every runtime export imports only `effect` and `surrealdb` value classes, so it
 runs in browsers, Workers, Bun and Node. The emitter (`effect-surrealkit/emitter`)
@@ -699,7 +709,7 @@ import { Effect } from 'effect';
 import * as SurrealSchema from 'effect-surrealkit';
 import { layer, run } from 'effect-surrealkit/client';
 import { eq, gte, param, select } from 'effect-surrealkit/statement';
-import { Surreal } from 'surrealdb';
+import { SurrealClient } from 'surrealdb/promise';
 import { PersonTable } from './generated/surreal/index.js';
 
 const adults = select(PersonTable)
@@ -711,14 +721,20 @@ const adults = select(PersonTable)
 // adults.sql: SELECT id AS id, name AS name, nickname AS nickname FROM ⟨person⟩
 //             WHERE age >= $minimum AND address.city = $city ORDER BY name ASC;
 
-const db = new Surreal();
-await db.connect(url, { namespace, database, authentication });
+const db = await SurrealClient.connect(url, { namespace, database, auth });
 
 const rows = await Effect.runPromise(
   run(adults, { minimum: 18, city: 'Leeds' }).pipe(Effect.provide(layer(db))),
 );
 // ReadonlyArray<{ id: PersonId; name: string; nickname: string | undefined }>
 ```
+
+`layer` and `make` take a Promise client or session of `surrealdb/promise`
+and run the client's requests through its `runEffect`, on its connection and
+session. On the SDK's Effect API, `layerSurreal` provides the client from the
+`Surreal` service in context (`Surreal.layerWebSocket(url)`, or
+`Surreal.layer()` over `NodeEngine.layer({ storage })`), with interactive
+transactions and live queries where that layer provides them.
 
 A misspelt field, a string compared with an int, a missing or extra binding
 and a wrong binding type are compile errors. Where a mistake would otherwise
@@ -3155,7 +3171,7 @@ record IDs, and nested lists and objects.
 
 | Capability | 4.0.1 embedded | 4.0.0 WebSocket | 4.0.0 HTTP | 3.3.4 WebSocket | 3.3.4 HTTP |
 | --- | --- | --- | --- | --- | --- |
-| JavaScript SDK | 2.2.2 | 2.2.2 | 2.2.2 | 2.2.2 | 2.2.2 |
+| JavaScript SDK | 3.0.0-alpha.3 | 2.2.2 | 2.2.2 | 2.2.2 | 2.2.2 |
 | `run` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `transaction` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `pipeline`, each statement | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
