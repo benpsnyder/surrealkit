@@ -205,16 +205,19 @@ class Cancelled {
  * that `run` runs on the caller's connection and session.
  */
 export const sdkTransport = (run: Runner): Transport => {
-	// One request per transaction, encoded once and sent again as it is on a
-	// retry. Separate requests may reuse a bindings object with different SQL.
+	// One request, encoded once and sent again as it is on a retry. Separate
+	// requests may reuse a bindings object with different SQL.
 	const requests = new WeakMap<Request, BoundQuery>();
-	const collectAtomic = (request: Request, signal: Signal) => {
+	const boundOf = (request: Request) => {
 		let query = requests.get(request);
 		if (query === undefined) {
 			query = bound(request);
 			requests.set(request, query);
 		}
-		const once = query;
+		return query;
+	};
+	const collectAtomic = (request: Request, signal: Signal) => {
+		const once = boundOf(request);
 		return run(
 			Effect.flatMap(Effect.service(Surreal), (db) =>
 				db.transaction([once]),
@@ -222,20 +225,22 @@ export const sdkTransport = (run: Runner): Transport => {
 			signal,
 		);
 	};
-	const answers = (request: Request, signal: Signal) =>
-		run(
+	const answers = (request: Request, signal: Signal) => {
+		const once = boundOf(request);
+		return run(
 			Effect.flatMap(Effect.service(Surreal), (db) =>
-				db.queryAnswers(bound(request)),
+				db.queryAnswers(once),
 			),
 			signal,
 		);
-	const collect = (request: Request, signal: Signal) =>
-		run(
-			Effect.flatMap(Effect.service(Surreal), (db) =>
-				db.query(bound(request)),
-			),
+	};
+	const collect = (request: Request, signal: Signal) => {
+		const once = boundOf(request);
+		return run(
+			Effect.flatMap(Effect.service(Surreal), (db) => db.query(once)),
 			signal,
 		);
+	};
 	return {
 		collect: (request, signal) =>
 			request.mode === 'atomic'

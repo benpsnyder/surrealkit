@@ -189,10 +189,37 @@ export class LiveRegistrationError extends Error {
 	}
 }
 
+/**
+ * What the SDK refused a batch for before sending it, as its message: its
+ * own transaction control, or a `RETURN` another statement follows. The SDK
+ * fails with `SurrealEncodeError` and the reason as its cause.
+ */
+const batchRefusal = (error: unknown): string | undefined => {
+	if (tagOf(error) !== 'SurrealEncodeError') return;
+	const cause = (error as { readonly cause?: unknown }).cause;
+	if (typeof cause !== 'object' || cause === null) return;
+	const { reason, statement } = cause as {
+		readonly reason?: unknown;
+		readonly statement?: unknown;
+	};
+	if (reason === 'transaction-control' && typeof statement === 'string') {
+		return `queries[0] contains a ${statement.toUpperCase()} statement. transaction() wraps the queries in BEGIN and COMMIT itself, so they must not contain any`;
+	}
+	if (
+		reason === 'return-before-end' ||
+		reason === 'return-replaces-results'
+	) {
+		return 'queries[0] contains a RETURN statement which is followed by another statement (in queries[0]). Inside a transaction RETURN ends it early: the statements after it would be skipped but the transaction would still commit. Use SELECT or a bare expression instead, or move the RETURN to the end';
+	}
+	return;
+};
+
 export const requestErrorText = (error: unknown): string => {
 	if (error instanceof LiveRegistrationError) return error.message;
 	if (error instanceof Error && transactionRefusals.has(error.message))
 		return error.message;
+	const refusal = batchRefusal(error);
+	if (refusal !== undefined) return refusal;
 	return 'SurrealDB request failed';
 };
 

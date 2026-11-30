@@ -24,7 +24,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
 	conflictingIndex,
+	isConflict,
 	isRecordExists,
+	serverKind,
 } from '../src/client/internal/classify.js';
 import * as S from '../src/index.js';
 import { idRange, param, select } from '../src/statement/index.js';
@@ -148,7 +150,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 					]),
 				),
 			).rejects.toMatchObject({
-				kind: 'Thrown',
+				_tag: 'SurrealThrownError',
 				message: 'An error occurred: stop here',
 			});
 			expect(await query('SELECT * FROM tx:two;')).toStrictEqual([[]]);
@@ -156,20 +158,22 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 
 		it('a THROW outside a transaction carries the same message', async () => {
 			await expect(query("THROW 'plain';")).rejects.toMatchObject({
-				kind: 'Thrown',
+				_tag: 'SurrealThrownError',
 				message: 'An error occurred: plain',
 			});
 		});
 
 		it('the SDK refuses a RETURN that another statement follows, before sending', async () => {
-			const refused =
-				/RETURN statement which is followed by another statement/;
+			const refused = {
+				_tag: 'SurrealEncodeError',
+				cause: { reason: 'return-before-end', index: 0 },
+			};
 			await expect(
 				within(db.transaction(['RETURN 1;', '2;'])),
-			).rejects.toThrow(refused);
+			).rejects.toMatchObject(refused);
 			await expect(
 				within(db.transaction(['RETURN 1; 2;'])),
-			).rejects.toThrow(refused);
+			).rejects.toMatchObject(refused);
 		});
 
 		it('accepts a RETURN as the last statement', async () => {
@@ -190,7 +194,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 
 		it('a protected name cannot be bound or defined', async () => {
 			const refused = {
-				kind: 'Validation',
+				_tag: 'SurrealValidationError',
 				message: "'auth' is a protected variable and cannot be set",
 			};
 			await expect(
@@ -219,7 +223,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 
 		it('reading a table that does not exist is an error', async () => {
 			const missing = {
-				kind: 'NotFound',
+				_tag: 'SurrealNotFoundError',
 				message: "The table 'no_such_table' does not exist",
 			};
 			await expect(
@@ -995,11 +999,10 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 		}
 		const shapeOf = (error: unknown): Shape => {
 			if (!(error instanceof Error)) throw error;
-			const { kind, details } = error as Error & {
-				readonly kind?: unknown;
+			const { details } = error as Error & {
 				readonly details?: unknown;
 			};
-			return { kind, details, message: error.message };
+			return { kind: serverKind(error), details, message: error.message };
 		};
 		/** The error of a request that must fail, as the engine reports it. */
 		const failureOf = async (
@@ -2013,7 +2016,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 					].join('\n'),
 				).catch((error: unknown) => error),
 			).toMatchObject({
-				kind: 'Thrown',
+				_tag: 'SurrealThrownError',
 				message: 'An error occurred: never',
 			});
 			expect(
@@ -2041,7 +2044,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 				query(
 					"IF true { THROW 'stop' }; CREATE after_throw:one SET n = 1;",
 				),
-			).rejects.toMatchObject({ kind: 'Thrown' });
+			).rejects.toMatchObject({ _tag: 'SurrealThrownError' });
 			expect(
 				await query('SELECT VALUE id FROM after_throw;'),
 			).toStrictEqual([[new RecordId('after_throw', 'one')]]);
@@ -2054,7 +2057,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 					"{ CREATE in_block:a SET n = 1; IF true { THROW 'stop' }; CREATE in_block:b SET n = 1; 7 }; CREATE in_block:c SET n = 1;",
 				),
 			).rejects.toMatchObject({
-				kind: 'Thrown',
+				_tag: 'SurrealThrownError',
 				message: 'An error occurred: stop',
 			});
 			expect(await query('SELECT VALUE id FROM in_block;')).toStrictEqual(
@@ -2133,7 +2136,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 			const shadowed = query('IF true { LET $value = 1; $value };');
 			if (engine.majorVersion >= 4) {
 				await expect(shadowed).rejects.toMatchObject({
-					kind: 'Validation',
+					_tag: 'SurrealValidationError',
 					message:
 						"'value' is a protected variable and cannot be set",
 				});
@@ -2199,10 +2202,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 					await within(tx.commit());
 					return 'committed';
 				} catch (error) {
-					return (error as { isTransactionConflict?: boolean })
-						.isTransactionConflict === true
-						? 'conflict'
-						: error;
+					return isConflict(error) ? 'conflict' : error;
 				}
 			};
 			expect(await attempt('', 'held:a')).toBe('committed');

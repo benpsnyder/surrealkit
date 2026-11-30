@@ -29,6 +29,8 @@ import {
 } from 'surrealdb';
 import { SurrealClient } from 'surrealdb/promise';
 
+import { sdkTransport } from '../src/client/internal/transport.js';
+
 /**
  * The SDK's Promise client, as the suites use it: the client itself
  * (`runEffect` for `make`), and SurrealQL with bindings as the suites write
@@ -47,7 +49,19 @@ export interface Db {
 	readonly version: () => Promise<{ readonly version: string }>;
 	readonly newSession: () => Promise<Session>;
 	readonly forkSession: () => Promise<Session>;
+	/** An interactive transaction, through the client's own transport. */
+	readonly beginTransaction: () => Promise<Transaction>;
 	readonly close: () => Promise<void>;
+}
+
+/** An interactive transaction of a {@link Db}. */
+export interface Transaction {
+	readonly query: (
+		sql: string,
+		bindings?: Readonly<Record<string, unknown>>,
+	) => Promise<unknown[]>;
+	readonly commit: () => Promise<void>;
+	readonly cancel: () => Promise<void>;
 }
 
 /** A second session of a {@link Db}. */
@@ -56,6 +70,7 @@ export interface Session extends Omit<Db, 'close'> {
 	readonly signup: SessionHandle['signup'];
 	readonly signin: SessionHandle['signin'];
 	readonly closeSession: () => Promise<void>;
+	readonly close: () => Promise<void>;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the client's capabilities differ by transport
@@ -114,10 +129,36 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 			signup: handle.signup,
 			signin: handle.signin,
 			closeSession: () => handle.close(),
+			close: () => handle.close(),
+		};
+	};
+	const beginTransaction = async (): Promise<Transaction> => {
+		const transport = sdkTransport((effect, signal) =>
+			Promise.resolve(
+				sdk.runEffect(
+					effect,
+					signal === undefined ? undefined : { signal },
+				),
+			),
+		);
+		const handle = await (transport.begin?.(new AbortController().signal) ??
+			Promise.reject(new Error('no interactive transactions')));
+		return {
+			query: async (sql, bindings = {}) => {
+				const slots = await handle.send(
+					{ mode: 'query', sql, bindings, parts: [] },
+					new AbortController().signal,
+				);
+				for (const slot of slots) if (!slot.ok) throw slot.error;
+				return slots.map((slot) => (slot.ok ? slot.value : undefined));
+			},
+			commit: async () => handle.commit(),
+			cancel: async () => handle.cancel(),
 		};
 	};
 	return {
 		sdk,
+		beginTransaction,
 		runEffect: (program, options) => sdk.runEffect(program, options),
 		query,
 		transaction: (queries) =>
