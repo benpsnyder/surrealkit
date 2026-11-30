@@ -213,6 +213,17 @@ interface Opened {
 	};
 }
 
+/** What stops a watch: an abort controller, from the platform. */
+const newController = (): { readonly signal: Signal; abort(): void } =>
+	new (
+		globalThis as unknown as {
+			readonly AbortController: new () => {
+				readonly signal: Signal;
+				abort(): void;
+			};
+		}
+	).AbortController();
+
 /** Why a transaction the caller cancels ends its body. */
 class Cancelled {
 	readonly _tag = 'Cancelled';
@@ -261,6 +272,52 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 		);
 	};
 	return {
+		watch: (notify) => {
+			// The connection's status, and who the session is: a change of its
+			// namespace, database or tokens after the first is another identity,
+			// and tokens taken away are its authentication lost.
+			const controller = newController();
+			const events = Effect.flatMap(Effect.service(Surreal), (db) =>
+				Stream.runForEach(
+					Stream.mergeAll(
+						[
+							Stream.map(
+								Stream.filter(
+									db.status.changes,
+									(status) => status !== 'connecting',
+								),
+								(status): WatchConnectionEvent =>
+									status === 'connected'
+										? 'connected'
+										: status === 'reconnecting'
+											? 'reconnecting'
+											: 'disconnected',
+							),
+							Stream.map(
+								Stream.drop(db.using.changes, 1),
+								(): WatchConnectionEvent => 'identity-changed',
+							),
+							Stream.map(
+								Stream.drop(db.tokens.changes, 1),
+								(tokens): WatchConnectionEvent =>
+									tokens === undefined
+										? 'authentication'
+										: 'identity-changed',
+							),
+						],
+						{ concurrency: 'unbounded' },
+					),
+					(event) => Effect.sync(() => notify(event)),
+				),
+			);
+			run(events, controller.signal).then(
+				() => notify('session-closed'),
+				() => {
+					if (!controller.signal.aborted) notify('disconnected');
+				},
+			);
+			return () => controller.abort();
+		},
 		collect: (request, signal) =>
 			request.mode === 'atomic'
 				? collectAtomic(request, signal)
