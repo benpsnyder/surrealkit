@@ -1,21 +1,31 @@
-import { Duration, Effect, type Schedule } from 'effect';
+import {
+	Cause,
+	type Context,
+	Deferred,
+	Duration,
+	Effect,
+	Exit,
+	Fiber,
+	Option,
+	type Schedule,
+	Scope,
+	Stream,
+} from 'effect';
 import {
 	BoundQuery,
-	type QueryResponse,
+	Capability,
+	LiveQueryId,
 	Surreal,
 	type Duration as SurrealDuration,
-	SurrealSession,
 	Uuid,
 } from 'surrealdb';
 
 import type { AnyStatement } from '../../statement/statement.js';
-import type { Queryable, RunOptions } from '../client.js';
-import { isAuthenticationFailure, LiveRegistrationError } from './classify.js';
+import type { RunOptions } from '../client.js';
+import { LiveRegistrationError, UnsupportedCapability } from './classify.js';
 
-/** The abort signal a request takes, as the SDK names it. */
-export type Signal = NonNullable<
-	Parameters<ReturnType<Queryable['query']>['signal']>[0]
->;
+/** The abort signal a request takes. */
+export type Signal = AbortSignal;
 
 /** One statement of a request: its original bindings and the names they were sent under. */
 export interface RequestPart {
@@ -125,290 +135,339 @@ export interface Transport {
 	readonly isWatchSessionValid?: () => boolean;
 }
 
+/**
+ * Runs an Effect of the SDK on one connection and session: a Promise
+ * client's or session's `runEffect`, or the context of the Effect API. The
+ * Promise rejects with the Effect's failure; aborting `signal` interrupts it.
+ */
+export type Runner = <A, E>(
+	effect: Effect.Effect<A, E, Surreal>,
+	signal: Signal | undefined,
+) => Promise<A>;
+
+/** A Runner over the context an Effect of the SDK's Effect API runs in. */
+export const contextRunner =
+	(context: Context.Context<Surreal>): Runner =>
+	(effect, signal) =>
+		Effect.runPromiseExitWith(context)(
+			effect,
+			signal === undefined ? undefined : { signal },
+		).then((exit) => {
+			if (Exit.isSuccess(exit)) return exit.value;
+			throw Cause.squash(exit.cause);
+		});
+
 const sdkDuration = (value: SurrealDuration): Duration.Duration => {
 	const [seconds = 0n, nanos = 0n] = value.toCompact();
 	return Duration.nanos(seconds * 1_000_000_000n + nanos);
 };
 
-const responseSlots = (
-	responses: ReadonlyArray<QueryResponse>,
+interface Answer {
+	readonly ok: boolean;
+	readonly value?: unknown;
+	readonly error?: unknown;
+	readonly stats?: { readonly duration: SurrealDuration };
+}
+
+const answerSlots = (
+	answers: ReadonlyArray<Answer>,
 ): ReadonlyArray<SlotAnswer> =>
-	responses.map((response) => {
+	answers.map((answer) => {
 		const timing =
-			response.stats === undefined
+			answer.stats === undefined
 				? {}
-				: { server: sdkDuration(response.stats.duration) };
-		return response.success
-			? { ok: true, value: response.result, ...timing }
-			: { ok: false, error: response.error, ...timing };
+				: { server: sdkDuration(answer.stats.duration) };
+		return answer.ok
+			? { ok: true, value: answer.value, ...timing }
+			: { ok: false, error: answer.error, ...timing };
 	});
 
-const watchConnection =
-	(
-		session: SurrealSession,
-		connection: Surreal,
-	): NonNullable<Transport['watch']> =>
-	(notify) => {
-		const status = connection.status;
-		if (status !== 'connected' && status !== 'reconnecting') {
-			notify('disconnected');
-			return () => {};
-		}
-		if (!session.isValid) {
-			notify('session-closed');
-			return () => {};
-		}
-		const { namespace, database, accessToken } = session;
-		const unsubscribe = [
-			connection.subscribe('reconnecting', () => notify('reconnecting')),
-			connection.subscribe('disconnected', () => notify('disconnected')),
-			connection.subscribe('error', (error) => {
-				// A connected owner can report errors for other sessions. The
-				// scoped auth listener and requests handle this session's errors.
-				if (
-					connection.status === 'reconnecting' &&
-					isAuthenticationFailure(error)
-				)
-					notify('authentication');
-			}),
-			connection.subscribe('connected', () => {
-				if (!session.isValid) notify('session-closed');
-				else notify('connected');
-			}),
-			session.subscribe('using', (selected) => {
-				if (
-					selected.namespace !== namespace ||
-					selected.database !== database
-				)
-					notify('identity-changed');
-			}),
-			session.subscribe('auth', (tokens) => {
-				if (tokens === null) notify('authentication');
-				else if (tokens.access !== accessToken)
-					notify('identity-changed');
-			}),
-		];
-		notify(status);
-		return () => {
-			for (const stop of unsubscribe) stop();
-		};
+const bound = (request: Request) =>
+	new BoundQuery(request.sql, { ...request.bindings });
+
+/** An interactive transaction's handle, and the context its calls need. */
+interface Opened {
+	readonly context: Context.Context<never>;
+	readonly tx: {
+		readonly queryAnswers: (
+			query: BoundQuery,
+		) => Effect.Effect<ReadonlyArray<Answer>, unknown, never>;
 	};
+}
 
-const waitForLiveCleanup = (
-	cleanup: Promise<void>,
-	connectionSignal: Signal | undefined,
-) => {
-	if (connectionSignal === undefined) return cleanup;
-	return new Promise<void>((resolve, reject) => {
-		const gone = () => resolve();
-		if (connectionSignal.aborted) gone();
-		else connectionSignal.addEventListener('abort', gone, { once: true });
-		void cleanup
-			.then(resolve, reject)
-			.finally(() => connectionSignal.removeEventListener('abort', gone));
-	});
-};
+/** Why a transaction the caller cancels ends its body. */
+class Cancelled {
+	readonly _tag = 'Cancelled';
+}
 
-export const sdkTransport = (db: Queryable, owner?: Surreal): Transport => {
+/**
+ * The transport over the SDK's `Surreal` service. Every call is an Effect
+ * that `run` runs on the caller's connection and session.
+ */
+export const sdkTransport = (run: Runner): Transport => {
 	// One request per transaction, encoded once and sent again as it is on a
 	// retry. Separate requests may reuse a bindings object with different SQL.
 	const requests = new WeakMap<Request, BoundQuery>();
 	const collectAtomic = (request: Request, signal: Signal) => {
-		let bound = requests.get(request);
-		if (bound === undefined) {
-			bound = new BoundQuery(request.sql, request.bindings);
-			requests.set(request, bound);
+		let query = requests.get(request);
+		if (query === undefined) {
+			query = bound(request);
+			requests.set(request, query);
 		}
-		return db.transaction([bound], {
+		const once = query;
+		return run(
+			Effect.flatMap(Effect.service(Surreal), (db) =>
+				db.transaction([once]),
+			),
 			signal,
-			...(request.sdkRetry === false && { retry: false }),
-		});
+		);
 	};
-	const query = (request: Request, signal: Signal) => {
-		const pending = db.query(request.sql, request.bindings).signal(signal);
-		return request.sdkRetry === false ? pending.retry(false) : pending;
-	};
-	const beginTransaction = db.beginTransaction?.bind(db);
-	const liveOf = db.liveOf?.bind(db);
-	const connection = db instanceof Surreal ? db : owner;
+	const answers = (request: Request, signal: Signal) =>
+		run(
+			Effect.flatMap(Effect.service(Surreal), (db) =>
+				db.queryAnswers(bound(request)),
+			),
+			signal,
+		);
+	const collect = (request: Request, signal: Signal) =>
+		run(
+			Effect.flatMap(Effect.service(Surreal), (db) =>
+				db.query(bound(request)),
+			),
+			signal,
+		);
 	return {
-		...(connection !== undefined &&
-			db instanceof SurrealSession && {
-				watch: watchConnection(db, connection),
-				isWatchSessionValid: () => db.isValid,
-				...(db !== connection && {
-					verifyWatchOwner: async () => {
-						const id = db.session;
-						return (
-							id !== undefined &&
-							(await connection.sessions()).some(
-								(session) =>
-									session.toString() === id.toString(),
-							)
-						);
-					},
-				}),
-			}),
 		collect: (request, signal) =>
 			request.mode === 'atomic'
 				? collectAtomic(request, signal)
-				: query(request, signal),
+				: collect(request, signal),
 		send: async (request, signal) => {
 			if (request.mode === 'atomic') {
 				const values = await collectAtomic(request, signal);
 				return values.map((value) => ({ ok: true, value }));
 			}
-			return responseSlots(await query(request, signal).responses());
+			return answerSlots(await answers(request, signal));
 		},
-		...(beginTransaction === undefined
-			? {}
-			: {
-					begin: async (signal: Signal) => {
-						signal.throwIfAborted();
-						const tx = await beginTransaction();
-						return {
-							send: async (request: Request, signal: Signal) =>
-								responseSlots(
-									await tx
-										.query(request.sql, request.bindings)
-										.signal(signal)
-										.responses(),
-								),
-							commit: () => tx.commit(),
-							cancel: () => tx.cancel(),
-						};
-					},
-				}),
-		...(liveOf === undefined
-			? {}
-			: {
-					live: async (
-						request: Request,
-						signal: Signal,
-						connectionSignal?: Signal,
-					): Promise<LiveHandle> => {
-						signal.throwIfAborted();
-						// Wait for the query ID even if the scope ends during registration.
-						// The owner can then kill the exact query before releasing the connection.
-						const pending = db
-							.query(request.sql, request.bindings)
-							.retry(false);
-						const ids = await (connectionSignal === undefined
-							? pending
-							: pending.signal(connectionSignal)
-						).collect();
-						const [id] = ids;
-						if (ids.length !== 1 || !(id instanceof Uuid))
-							throw new LiveRegistrationError('missing-id');
-						const killById = async () => {
-							const pending = db
-								.query('KILL $id;', { id })
-								.retry(false);
-							await (connectionSignal === undefined
-								? pending
-								: pending.signal(connectionSignal)
-							).collect();
-						};
-						let attached:
-							| Awaited<ReturnType<typeof liveOf>>
-							| undefined;
-						const killAttached = (
-							subscription: NonNullable<typeof attached>,
-						) => {
-							if (connectionSignal?.aborted)
-								return Promise.resolve();
-							return waitForLiveCleanup(
-								subscription.kill().catch(killById),
-								connectionSignal,
-							);
-						};
-						try {
-							connectionSignal?.throwIfAborted();
-							attached = await (connectionSignal !== undefined &&
-							db instanceof SurrealSession
-								? db.withSignal(connectionSignal).liveOf(id)
-								: liveOf(id));
-							const subscription = attached;
-							// Register the iterator before the caller can issue its first write.
-							const iterator =
-								subscription[Symbol.asyncIterator]();
-							signal.throwIfAborted();
-							return {
-								messages: (async function* () {
-									for await (const message of {
-										[Symbol.asyncIterator]: () => iterator,
-									}) {
-										if (message.action === 'KILLED')
-											yield { action: message.action };
-										else
-											yield {
-												action: message.action,
-												id: message.recordId,
-												value: message.value,
-											};
-									}
-								})(),
-								// The SDK caches a rejected kill. A fresh request
-								// on the same session can still release this UUID.
-								kill: () => killAttached(subscription),
-							};
-						} catch (error) {
-							if (connectionSignal?.aborted) throw error;
-							const cleanup =
-								attached === undefined
-									? killById()
-									: killAttached(attached);
-							await cleanup.catch(() => {
-								throw new LiveRegistrationError(
-									'cleanup-unconfirmed',
-									error,
-								);
+		begin: async (signal) => {
+			signal.throwIfAborted();
+			// The SDK's interactive transaction is a scoped body: it runs in a
+			// fiber of its own until the caller commits or cancels it, and each
+			// request runs in the body's context, which holds the lease.
+			let resolveOpened!: (value: Opened) => void;
+			let rejectOpened!: (error: unknown) => void;
+			const openedPromise = new Promise<Opened>((resolve, reject) => {
+				resolveOpened = resolve;
+				rejectOpened = reject;
+			});
+			const opened = {
+				promise: openedPromise,
+				resolve: resolveOpened,
+				reject: rejectOpened,
+			};
+			const end = Deferred.makeUnsafe<'commit' | 'cancel'>();
+			const outcome = run(
+				Effect.flatMap(Effect.service(Surreal), (db) =>
+					Effect.flatMap(
+						Effect.serviceOption(Capability.Transactions),
+						(capability) =>
+							Option.isNone(capability)
+								? Effect.die(
+										new UnsupportedCapability(
+											'transactions',
+										),
+									)
+								: db
+										.withTransaction((tx) =>
+											Effect.gen(function* () {
+												const context =
+													yield* Effect.context<never>();
+												opened.resolve({
+													context,
+													tx: tx as never,
+												});
+												const how =
+													yield* Deferred.await(end);
+												if (how === 'cancel')
+													return yield* Effect.fail(
+														new Cancelled(),
+													);
+											}),
+										)
+										.pipe(
+											Effect.provideService(
+												Capability.Transactions,
+												capability.value,
+											),
+										),
+					),
+				),
+				undefined,
+			);
+			void outcome.catch((error) => opened.reject(error));
+			const { context, tx } = await opened.promise;
+			const finish = async (how: 'commit' | 'cancel') => {
+				Deferred.doneUnsafe(end, Exit.succeed(how));
+				try {
+					await outcome;
+				} catch (error) {
+					if (!(error instanceof Cancelled)) throw error;
+				}
+			};
+			return {
+				send: async (request: Request, signal: Signal) =>
+					answerSlots(
+						await Effect.runPromiseWith(context)(
+							tx.queryAnswers(bound(request)),
+							{ signal },
+						),
+					),
+				commit: () => finish('commit'),
+				cancel: () => finish('cancel'),
+			};
+		},
+		live: async (request, signal, connectionSignal) => {
+			signal.throwIfAborted();
+			// Wait for the query ID even if the scope ends during registration.
+			// The owner can then kill the exact query before releasing the connection.
+			const ids = await collect(
+				{ ...request, mode: 'query' },
+				connectionSignal ?? new AbortController().signal,
+			);
+			const [id] = ids;
+			if (ids.length !== 1 || !(id instanceof Uuid))
+				throw new LiveRegistrationError('missing-id');
+			const scope = Scope.makeUnsafe();
+			const killById = () =>
+				run(
+					Effect.flatMap(Effect.service(Surreal), (db) =>
+						db.query(new BoundQuery('KILL $id;', { id })),
+					),
+					connectionSignal,
+				).then(() => undefined);
+			try {
+				const handle = await run(
+					Effect.flatMap(Effect.service(Surreal), (db) =>
+						Effect.flatMap(
+							Effect.serviceOption(Capability.Live),
+							(capability) =>
+								Option.isNone(capability)
+									? Effect.die(
+											new UnsupportedCapability('live'),
+										)
+									: db
+											.liveOf(LiveQueryId(id.toString()))
+											.pipe(
+												Effect.provideService(
+													Capability.Live,
+													capability.value,
+												),
+												Scope.provide(scope),
+											),
+						),
+					),
+					connectionSignal,
+				);
+				signal.throwIfAborted();
+				const queue: Array<{
+					readonly action: 'CREATE' | 'UPDATE' | 'DELETE' | 'KILLED';
+					readonly id?: unknown;
+					readonly value?: unknown;
+				}> = [];
+				let wake: (() => void) | undefined;
+				let done = false;
+				const reader = Effect.runFork(
+					Stream.runForEach(handle.events, (event) =>
+						Effect.sync(() => {
+							if (event.action === 'GAP') return;
+							queue.push({
+								action: event.action as
+									| 'CREATE'
+									| 'UPDATE'
+									| 'DELETE',
+								id: event.id,
+								value: event.value,
 							});
-							throw error;
+							wake?.();
+						}),
+					).pipe(
+						Effect.ensuring(
+							Effect.sync(() => {
+								queue.push({ action: 'KILLED' });
+								done = true;
+								wake?.();
+							}),
+						),
+					),
+				);
+				let killed: Promise<void> | undefined;
+				const kill = () => {
+					killed ??= Effect.runPromise(
+						Effect.andThen(
+							Fiber.interrupt(reader),
+							Scope.close(scope, Exit.void),
+						),
+					);
+					return killed;
+				};
+				return {
+					messages: (async function* () {
+						for (;;) {
+							const next = queue.shift();
+							if (next !== undefined) {
+								yield next;
+								if (next.action === 'KILLED') return;
+								continue;
+							}
+							if (done) return;
+							await new Promise<void>((resolve) => {
+								wake = resolve;
+							});
+							wake = undefined;
 						}
-					},
-				}),
+					})(),
+					kill,
+				};
+			} catch (error) {
+				await Effect.runPromise(Scope.close(scope, Exit.void));
+				if (connectionSignal?.aborted) throw error;
+				await killById().catch(() => {
+					throw new LiveRegistrationError(
+						'cleanup-unconfirmed',
+						error,
+					);
+				});
+				throw error;
+			}
+		},
 		stream: async function* (request, signal) {
+			// The value slot arrives row by row, from the whole answer.
 			const part = request.parts[0];
 			const valueSlot =
 				part === undefined
 					? -1
 					: part.offset + part.statement.valueSlot - 1;
-			for await (const frame of query(request, signal).stream()) {
-				const slot = frame.query;
-				if (frame.isValue()) {
-					if (
-						frame.isSingle &&
-						slot === valueSlot &&
-						Array.isArray(frame.value)
-					) {
-						for (const value of frame.value)
-							yield { kind: 'row', slot, value };
-					} else {
-						yield {
-							kind: frame.isSingle ? 'value' : 'row',
-							slot,
-							value: frame.value,
-						};
-					}
-				} else if (frame.isDone()) {
-					const timing =
-						frame.stats === undefined
-							? {}
-							: { server: sdkDuration(frame.stats.duration) };
-					yield { kind: 'done', slot, ...timing };
-				} else if (frame.isError()) {
-					const timing =
-						frame.stats === undefined
-							? {}
-							: { server: sdkDuration(frame.stats.duration) };
+			const slots = await answers(request, signal);
+			for (const [slot, answer] of slots.entries()) {
+				const timing =
+					answer.stats === undefined
+						? {}
+						: { server: sdkDuration(answer.stats.duration) };
+				if (!answer.ok) {
 					yield {
 						kind: 'error',
 						slot,
-						error: frame.error,
+						error: answer.error,
 						...timing,
 					};
+					continue;
 				}
+				if (slot === valueSlot && Array.isArray(answer.value)) {
+					for (const value of answer.value)
+						yield { kind: 'row', slot, value };
+				} else {
+					yield { kind: 'value', slot, value: answer.value };
+				}
+				yield { kind: 'done', slot, ...timing };
 			}
 		},
 	};

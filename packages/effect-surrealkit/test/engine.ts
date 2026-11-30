@@ -19,7 +19,119 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 
-import { type ConnectOptions, Surreal } from 'surrealdb';
+import { Layer, Redacted } from 'effect';
+import {
+	BoundQuery,
+	Database,
+	Namespace,
+	type StatementAnswer,
+	Surreal,
+} from 'surrealdb';
+import { SurrealClient } from 'surrealdb/promise';
+
+/**
+ * The SDK's Promise client, as the suites use it: the client itself
+ * (`runEffect` for `make`), and SurrealQL with bindings as the suites write
+ * it, `query(sql, bindings)`.
+ */
+export interface Db {
+	readonly sdk: SdkClient;
+	readonly runEffect: SdkClient['runEffect'];
+	readonly query: (
+		sql: string | BoundQuery,
+		bindings?: Readonly<Record<string, unknown>>,
+	) => Pending;
+	readonly transaction: <R extends unknown[] = unknown[]>(
+		queries: ReadonlyArray<string | BoundQuery>,
+	) => Promise<R>;
+	readonly version: () => Promise<{ readonly version: string }>;
+	readonly newSession: () => Promise<Session>;
+	readonly forkSession: () => Promise<Session>;
+	readonly close: () => Promise<void>;
+}
+
+/** A second session of a {@link Db}. */
+export interface Session extends Omit<Db, 'close'> {
+	readonly use: SessionHandle['use'];
+	readonly signup: SessionHandle['signup'];
+	readonly signin: SessionHandle['signin'];
+	readonly closeSession: () => Promise<void>;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: the client's capabilities differ by transport
+type SdkClient = SurrealClient<any>;
+type SessionHandle = Awaited<ReturnType<SdkClient['newSession']>>;
+
+/** What `query` gives: its results when awaited, or each statement's answer. */
+export interface Pending extends PromiseLike<unknown[]> {
+	readonly collect: () => Promise<unknown[]>;
+	readonly responses: () => Promise<
+		ReadonlyArray<
+			| { readonly success: true; readonly result: unknown }
+			| { readonly success: false; readonly error: unknown }
+		>
+	>;
+}
+
+const bound = (
+	sql: string | BoundQuery,
+	bindings?: Readonly<Record<string, unknown>>,
+) => (typeof sql === 'string' ? new BoundQuery(sql, { ...bindings }) : sql);
+
+// biome-ignore lint/suspicious/noExplicitAny: a session and the client share these calls
+const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
+	const query = (
+		sql: string | BoundQuery,
+		bindings?: Readonly<Record<string, unknown>>,
+	): Pending => {
+		let sent: Promise<unknown[]> | undefined;
+		const collect = () => {
+			sent ??= Promise.resolve(sdk.query(bound(sql, bindings)));
+			return sent;
+		};
+		return {
+			collect,
+			// biome-ignore lint/suspicious/noThenProperty: a query is awaited as its results
+			then: (onFulfilled, onRejected) =>
+				collect().then(onFulfilled, onRejected),
+			responses: async () =>
+				(
+					(await sdk.queryAnswers(
+						bound(sql, bindings),
+					)) as ReadonlyArray<StatementAnswer>
+				).map((answer) =>
+					answer.ok
+						? { success: true as const, result: answer.value }
+						: { success: false as const, error: answer.error },
+				),
+		};
+	};
+	const session = async (): Promise<Session> => {
+		const handle = await sdk.newSession();
+		return {
+			...facade(handle),
+			use: handle.use,
+			signup: handle.signup,
+			signin: handle.signin,
+			closeSession: () => handle.close(),
+		};
+	};
+	return {
+		sdk,
+		runEffect: (program, options) => sdk.runEffect(program, options),
+		query,
+		transaction: (queries) =>
+			Promise.resolve(sdk.transaction(queries.map((q) => bound(q)))),
+		version: async () => ({ version: await sdk.version() }),
+		newSession: session,
+		forkSession: session,
+	};
+};
+
+const wrap = (sdk: SdkClient): Db => ({
+	...facade(sdk),
+	close: () => sdk.close(),
+});
 
 /** How the engine is provided. */
 export type EngineMode = 'embedded' | 'binary' | 'remote';
@@ -63,9 +175,17 @@ const withTransport = (rpc: string, via: 'ws' | 'http'): URL => {
 	return url;
 };
 
-const embeddedEngine = async (): Promise<Surreal> => {
-	const { createNodeEngines } = await import('@surrealdb/node');
-	return new Surreal({ engines: createNodeEngines() });
+const embeddedEngine = async (namespace?: string): Promise<Db> => {
+	const { NodeEngine } = await import('@surrealdb/node');
+	const layer = Surreal.layer(
+		namespace === undefined
+			? {}
+			: {
+					namespace: Namespace(namespace),
+					database: Database(namespace),
+				},
+	).pipe(Layer.provideMerge(NodeEngine.layer({ storage: 'memory' })));
+	return wrap((await SurrealClient.connect(layer)) as SdkClient);
 };
 
 /**
@@ -76,7 +196,6 @@ const embeddedFailure = async (): Promise<string | undefined> => {
 	try {
 		const db = await embeddedEngine();
 		try {
-			await db.connect('mem://');
 			await db.version();
 		} finally {
 			await db.close();
@@ -121,7 +240,7 @@ const freePort = (): Promise<number> =>
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface Engine {
-	readonly db: Surreal;
+	readonly db: Db;
 	readonly mode: EngineMode;
 	readonly transport: EngineTransport;
 	/** RPC address of the disposable server, when the engine runs out of process. */
@@ -218,26 +337,30 @@ const asideSql =
 			request.end(sql);
 		});
 
-type EngineOptions = Pick<ConnectOptions, 'retry'>;
+type EngineOptions = Record<never, never>;
 
 const connect = async (
 	url: string,
 	namespace: string,
-	options: EngineOptions,
-): Promise<Surreal> => {
-	const db = new Surreal();
-	await db.connect(url, {
-		...options,
-		authentication: { username: 'root', password: 'root' },
-	});
-	await db.query(
+	_options: EngineOptions,
+): Promise<Db> => {
+	const sdk = (await SurrealClient.connect(url as `ws://${string}`, {
+		auth: {
+			username: 'root',
+			password: Redacted.make('root'),
+		} as never,
+	})) as SdkClient;
+	await sdk.query(
 		`DEFINE NAMESPACE ${namespace}; USE NS ${namespace}; DEFINE DATABASE ${namespace};`,
 	);
-	await db.use({ namespace, database: namespace });
-	return db;
+	await sdk.use({
+		namespace: Namespace(namespace),
+		database: Database(namespace),
+	});
+	return wrap(sdk);
 };
 
-const engineVersion = async (db: Surreal) => {
+const engineVersion = async (db: Db) => {
 	const { version } = await db.version();
 	const major = /^(?:surrealdb-)?(\d+)\./u.exec(version)?.[1];
 	if (major === undefined) {
@@ -252,13 +375,9 @@ const startEmbedded = async (
 	namespace: string,
 	options: EngineOptions,
 ): Promise<Engine> => {
-	const db = await embeddedEngine();
+	void options;
+	const db = await embeddedEngine(namespace);
 	try {
-		await db.connect('mem://', {
-			...options,
-			namespace,
-			database: namespace,
-		});
 		return {
 			db,
 			mode: 'embedded',
@@ -313,7 +432,7 @@ export const startEngine = async (
 	} else if (transport !== 'embedded') {
 		url = withTransport(url, transport).href;
 	}
-	let db: Surreal | undefined;
+	let db: Db | undefined;
 	let lastError: unknown;
 	for (let attempt = 0; attempt < 100 && db === undefined; attempt++) {
 		try {
@@ -342,7 +461,7 @@ export const startEngine = async (
 		stop: async () => {
 			await connected
 				.query(`REMOVE NAMESPACE IF EXISTS ${namespace}`)
-				.catch(() => undefined);
+				.then(undefined, () => undefined);
 			await connected.close();
 			if (child !== undefined && child.exitCode === null) {
 				const exited = new Promise((resolve) =>
