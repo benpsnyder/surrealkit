@@ -12,6 +12,7 @@
 import { Layer } from 'effect';
 import {
 	SurrealAlreadyExistsError,
+	SurrealEncodeError,
 	SurrealQueryError,
 	SurrealServerInternalError,
 	SurrealThrownError,
@@ -198,21 +199,28 @@ const rejection = (reply: Reply): Error | undefined => {
 const control: ReadonlySet<string> = new Set(['BEGIN', 'COMMIT', 'CANCEL']);
 
 /**
- * What the SDK's `transaction()` refuses before sending: the client sends a
+ * What the SDK's `transaction()` refuses before sending, as it refuses it:
+ * `SurrealEncodeError` whose cause is the reason. The client sends a
  * transaction as one query, `queries[0]`.
  */
-const sdkRefusal = (sql: string): Error | undefined => {
+const sdkRefusal = (sql: string): SurrealEncodeError | undefined => {
 	let returned = false;
 	for (const keyword of scanTopLevel(sql).keywords) {
 		if (control.has(keyword)) {
-			return new Error(
-				`queries[0] contains a ${keyword} statement. transaction() wraps the queries in BEGIN and COMMIT itself, so they must not contain any`,
-			);
+			return new SurrealEncodeError({
+				path: 'queries[0]',
+				cause: {
+					reason: 'transaction-control',
+					index: 0,
+					statement: keyword,
+				},
+			});
 		}
 		if (returned) {
-			return new Error(
-				'queries[0] contains a RETURN statement which is followed by another statement (in queries[0]). Inside a transaction RETURN ends it early: the statements after it would be skipped but the transaction would still commit. Use SELECT or a bare expression instead, or move the RETURN to the end',
-			);
+			return new SurrealEncodeError({
+				path: 'queries[0]',
+				cause: { reason: 'return-before-end', index: 0 },
+			});
 		}
 		if (keyword === 'RETURN') returned = true;
 	}

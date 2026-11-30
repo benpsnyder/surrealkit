@@ -173,9 +173,11 @@ describe('scripted execution transport', () => {
 		expect(calls.map(({ statement }) => statement)).toEqual(['fail']);
 		await expect(
 			transport.send({ ...later, sql: 'RETURN $n; 2;' }, signal),
-		).rejects.toThrow(
-			/RETURN statement which is followed by another statement/u,
-		);
+		).rejects.toMatchObject({
+			_tag: 'SurrealEncodeError',
+			path: 'queries[0]',
+			cause: { reason: 'return-before-end', index: 0 },
+		});
 		expect(calls).toHaveLength(1);
 	});
 
