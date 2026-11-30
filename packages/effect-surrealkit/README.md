@@ -3024,6 +3024,11 @@ const sum = stream(readings, { minimum: 10 }).pipe(
 ```
 
 This sends the statement's SurrealQL with the encoded `minimum` binding.
+Where the connection streams queries (the SDK's `Capability.Streaming`: the
+embedded engine and WebSocket), the rows of the value slot are emitted as
+the server sends them, before later statements of the request end. Over
+HTTP, or on a server that refuses to stream, the request is answered whole
+and its rows are emitted from that answer.
 Each consumer pull reads only far enough to decode and emit the next row.
 Taking the first few rows or interrupting the effect closes the iterator
 and aborts the request. The connection can serve subsequent requests.
@@ -3176,7 +3181,7 @@ record IDs, and nested lists and objects.
 | `transaction` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `pipeline`, each statement | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
 | `pipeline`, each transaction | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
-| `stream` | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
+| `stream` | 1 request, client timing only | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
 | `withTransaction`, one statement | 3 requests, server timing | 3 requests, server timing | Unsupported | 3 requests, server timing | Unsupported |
 | `liveScoped`, start and kill | 2 requests, client timing only | 2 requests, client timing only | Unsupported | 2 requests, client timing only | Unsupported |
 | `bulk`, two chunks, atomic | 4 requests, server timing | 4 requests, server timing | 1 request, client timing only | 4 requests, server timing | 1 request, client timing only |

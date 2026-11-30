@@ -1,5 +1,5 @@
-import { Effect, Result, Schema, Stream } from 'effect';
-import { DoneFrame, ValueFrame } from 'surrealdb';
+import { Effect, Option, Result, Schema, Stream } from 'effect';
+import type { QueryChunk } from 'surrealdb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeWith } from '../src/client/client.js';
@@ -54,22 +54,23 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 	});
 	afterAll(async () => engine?.stop());
 
-	it('V6.1: the SDK delivers one value frame per record and one terminal slot with statistics', async () => {
+	it('V6.1: the SDK streams the rows of a statement, then its end; the server time is the one the engine reports', async () => {
 		const rows: Array<unknown> = [];
-		const done: Array<DoneFrame<unknown, false>> = [];
-		for await (const frame of engine.db.query(read.sql).stream()) {
-			expect(frame.query).toBe(0);
-			if (frame instanceof ValueFrame) {
-				expect(frame.isSingle).toBe(false);
-				rows.push(frame.value);
-			} else {
-				expect(frame).toBeInstanceOf(DoneFrame);
-				if (frame instanceof DoneFrame) done.push(frame);
+		const finished: Array<QueryChunk> = [];
+		for await (const chunk of engine.db.sdk.queryStream(
+			read.sql,
+		) as AsyncIterable<QueryChunk>) {
+			expect(chunk.statement).toBe(0);
+			if (chunk.kind === 'rows') rows.push(...chunk.rows);
+			else {
+				expect(chunk.kind).toBe('finished');
+				finished.push(chunk);
 			}
 		}
 		expect(rows).toEqual(ordered);
-		expect(done).toHaveLength(1);
-		expect(done[0]?.stats?.duration).toBeDefined();
+		expect(finished).toHaveLength(1);
+		// The embedded engine ends a streamed statement with no time; a server sends one.
+		const time = (finished[0] as { readonly time?: string }).time;
 		const client = makeClient(engine.db);
 		const [value, timings] = await run(
 			timed(Stream.runCollect(client.stream(read))),
@@ -80,16 +81,28 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 				kind: 'stream',
 				name: read.name,
 				sends: 1,
-				server: expect.anything(),
-				statements: [
-					{
-						statement: read.name,
-						rows: 3,
-						server: expect.anything(),
-					},
-				],
+				statements: [{ statement: read.name, rows: 3 }],
 			},
 		]);
+		expect(timings[0]?.server !== undefined).toBe(time !== undefined);
+		expect(timings[0]?.statements[0]?.server !== undefined).toBe(
+			time !== undefined,
+		);
+	});
+
+	it('yields the rows of the value slot before a later statement of the request ends', async () => {
+		const statement = make({
+			...read,
+			sql: `${read.sql} SLEEP 1500ms;`,
+			slots: 2,
+			valueSlot: 1,
+		});
+		const started = Date.now();
+		const first = await run(
+			Stream.runHead(makeClient(engine.db).stream(statement)),
+		);
+		expect(Option.getOrUndefined(first)).toEqual(ordered[0]);
+		expect(Date.now() - started).toBeLessThan(1000);
 	});
 
 	it('V6.2: taking the first row aborts and consumes no more frames; the connection serves the next query', async () => {

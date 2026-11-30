@@ -16,7 +16,8 @@ import {
 	Capability,
 	LiveQueryId,
 	Surreal,
-	type Duration as SurrealDuration,
+	type QueryChunk,
+	Duration as SurrealDuration,
 	Uuid,
 } from 'surrealdb';
 
@@ -531,12 +532,148 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 			}
 		},
 		stream: async function* (request, signal) {
-			// The value slot arrives row by row, from the whole answer.
+			// The value slot arrives row by row as the server sends its rows,
+			// where the connection streams; otherwise from the whole answer.
 			const part = request.parts[0];
 			const valueSlot =
 				part === undefined
 					? -1
 					: part.offset + part.statement.valueSlot - 1;
+			const queue: Array<StreamFrame> = [];
+			// Rows of a slot other than the value slot, which is one value.
+			const held = new Map<number, Array<unknown>>();
+			let wake: (() => void) | undefined;
+			let resume: (() => void) | undefined;
+			let received = false;
+			let ended: { readonly error?: unknown } | undefined;
+			let buffered = false;
+			const timingOf = (time: string | undefined) => {
+				if (time === undefined) return {};
+				try {
+					return { server: sdkDuration(new SurrealDuration(time)) };
+				} catch {
+					return {};
+				}
+			};
+			const framesOf = (chunk: QueryChunk): Array<StreamFrame> => {
+				const slot = chunk.statement;
+				switch (chunk.kind) {
+					case 'rows':
+						if (slot === valueSlot)
+							return chunk.rows.map((value) => ({
+								kind: 'row',
+								slot,
+								value,
+							}));
+						held.set(slot, [
+							...(held.get(slot) ?? []),
+							...chunk.rows,
+						]);
+						return [];
+					case 'single': {
+						const done = {
+							kind: 'done',
+							slot,
+							...timingOf(chunk.time),
+						} as const;
+						if (slot === valueSlot && Array.isArray(chunk.value))
+							return [
+								...chunk.value.map((value) => ({
+									kind: 'row' as const,
+									slot,
+									value,
+								})),
+								done,
+							];
+						return [
+							{ kind: 'value', slot, value: chunk.value },
+							done,
+						];
+					}
+					case 'finished': {
+						const done = {
+							kind: 'done',
+							slot,
+							...timingOf(chunk.time),
+						} as const;
+						if (slot === valueSlot) return [done];
+						const value = held.get(slot) ?? [];
+						held.delete(slot);
+						return [{ kind: 'value', slot, value }, done];
+					}
+					case 'failed':
+						return [{ kind: 'error', slot, error: chunk.error }];
+				}
+			};
+			const once = boundOf(request);
+			run(
+				Effect.flatMap(Effect.service(Surreal), (db) =>
+					Effect.flatMap(
+						Effect.serviceOption(Capability.Streaming),
+						(capability) =>
+							Option.isNone(capability)
+								? Effect.succeed(false)
+								: Stream.runForEach(
+										db.queryStream(once),
+										(chunk) =>
+											Effect.callback<void>((resumed) => {
+												received = true;
+												queue.push(...framesOf(chunk));
+												wake?.();
+												// Read the next chunk once the reader has taken these.
+												if (queue.length === 0)
+													return resumed(Effect.void);
+												resume = () =>
+													resumed(Effect.void);
+											}),
+									).pipe(
+										Effect.provideService(
+											Capability.Streaming,
+											capability.value,
+										),
+										Effect.as(true),
+									),
+					),
+				),
+				signal,
+			).then(
+				(streamed) => {
+					buffered = !streamed;
+					ended = {};
+					wake?.();
+				},
+				(error: unknown) => {
+					// A connection that refused to stream before the first chunk
+					// answers the request whole.
+					buffered =
+						!received &&
+						(error as { readonly _tag?: unknown } | null)?._tag ===
+							'SurrealUnsupportedFeatureError';
+					ended = buffered ? {} : { error };
+					wake?.();
+				},
+			);
+			for (;;) {
+				const next = queue.shift();
+				if (next !== undefined) {
+					if (queue.length === 0) {
+						const go = resume;
+						resume = undefined;
+						go?.();
+					}
+					yield next;
+					continue;
+				}
+				if (ended !== undefined) {
+					if ('error' in ended) throw ended.error;
+					break;
+				}
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+				});
+				wake = undefined;
+			}
+			if (!buffered) return;
 			const slots = await answers(request, signal);
 			for (const [slot, answer] of slots.entries()) {
 				const timing =
