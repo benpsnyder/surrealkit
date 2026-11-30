@@ -471,9 +471,19 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 							wake?.();
 						}),
 					).pipe(
-						Effect.ensuring(
+						// The server's kill ends the messages with KILLED; a lost
+						// connection, or any other end, ends them as they are.
+						Effect.onExit((exit) =>
 							Effect.sync(() => {
-								queue.push({ action: 'KILLED' });
+								const reason = Exit.isSuccess(exit)
+									? 'killed'
+									: (
+											Cause.squash(exit.cause) as {
+												readonly reason?: unknown;
+											}
+										).reason;
+								if (reason === 'killed')
+									queue.push({ action: 'KILLED' });
 								done = true;
 								wake?.();
 							}),
