@@ -32,37 +32,25 @@ describe('package-ref', () => {
 	});
 
 	it('names a released alpha and an unreleased commit', () => {
-		expect(refNames('1.0.0-alpha.0', commit)).toEqual({
-			released: 'effect-surrealkit-1.0.0-alpha.0',
-			unreleased: 'effect-surrealkit-1.0.0-alpha.0-0123456789ab',
+		expect(refNames('1.0.0-rc.3', commit)).toEqual({
+			released: 'effect-surrealkit-1.0.0-rc.3',
+			unreleased: 'effect-surrealkit-1.0.0-rc.3-0123456789ab',
 		});
 		expect(
+			isRefName('effect-surrealkit-1.0.0-rc.3', '1.0.0-rc.3', commit),
+		).toBe(true);
+		expect(
 			isRefName(
-				'effect-surrealkit-1.0.0-alpha.0',
-				'1.0.0-alpha.0',
+				'effect-surrealkit-1.0.0-rc.3-0123456789ab',
+				'1.0.0-rc.3',
 				commit,
 			),
 		).toBe(true);
 		expect(
-			isRefName(
-				'effect-surrealkit-1.0.0-alpha.0-0123456789ab',
-				'1.0.0-alpha.0',
-				commit,
-			),
-		).toBe(true);
-		expect(
-			isRefName(
-				'effect-surrealkit-1.0.0-alpha.1',
-				'1.0.0-alpha.0',
-				commit,
-			),
+			isRefName('effect-surrealkit-1.0.0-alpha.1', '1.0.0-rc.3', commit),
 		).toBe(false);
 		expect(
-			isRefName(
-				'effect-surrealkit-1.0.0-alpha.0',
-				'1.0.0-alpha.0',
-				'HEAD',
-			),
+			isRefName('effect-surrealkit-1.0.0-rc.3', '1.0.0-rc.3', 'HEAD'),
 		).toBe(false);
 	});
 
