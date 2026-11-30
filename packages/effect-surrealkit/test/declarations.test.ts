@@ -6,7 +6,6 @@
  * has a portable name for it only if the consumer's program resolves
  * `surrealdb` itself, so a fresh build (no tsbuildinfo) must report no TS2883.
  */
-import { spawnSync } from 'node:child_process';
 import {
 	cpSync,
 	mkdirSync,
@@ -23,6 +22,7 @@ import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PEER_VERSIONS } from '../src/emitter/version.js';
+import { runChild } from './child.js';
 import { goldenDir } from './documents.js';
 
 const pkg = join(import.meta.dirname, '..');
@@ -174,11 +174,13 @@ export const program = (person: typeof PersonCreate.Type) =>
 describe('declaration emit in a pnpm consumer', () => {
 	let root = '';
 
-	beforeAll(() => {
-		const built = spawnSync(
+	// The whole build, declarations included: about a minute on a loaded
+	// runner, beyond the 60 s hookTimeout.
+	beforeAll(async () => {
+		const built = await runChild(
 			process.execPath,
 			[join(modules, 'tsup', 'dist', 'cli-default.js')],
-			{ cwd: pkg, encoding: 'utf8' },
+			{ cwd: pkg },
 		);
 		expect(built.status, `${built.stdout}${built.stderr}`).toBe(0);
 
@@ -271,7 +273,7 @@ describe('declaration emit in a pnpm consumer', () => {
 				include: ['src/**/*.ts'],
 			}),
 		);
-	});
+	}, 300_000);
 
 	afterAll(() => {
 		if (root !== '' && process.env.KEEP_PNPM_ROOT !== '1')
@@ -279,11 +281,11 @@ describe('declaration emit in a pnpm consumer', () => {
 		else console.log('kept', root);
 	});
 
-	it('the corpus modules, and statements built from them, emit declarations with no non-portable type', () => {
-		const result = spawnSync(
+	it('the corpus modules, and statements built from them, emit declarations with no non-portable type', async () => {
+		const result = await runChild(
 			process.execPath,
 			[join(modules, 'typescript', 'bin', 'tsc'), '-p', root],
-			{ cwd: root, encoding: 'utf8' },
+			{ cwd: root },
 		);
 		const output = `${result.stdout}${result.stderr}`;
 		expect(output).not.toMatch(/TS2883|TS2742/);
