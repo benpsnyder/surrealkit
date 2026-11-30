@@ -10,7 +10,11 @@ import {
 	Tracer,
 } from 'effect';
 import { TestClock } from 'effect/testing';
-import { CallTerminatedError, Surreal, SurrealQueryError } from 'surrealdb';
+import {
+	Surreal,
+	SurrealCallTerminatedError,
+	SurrealQueryError,
+} from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 
 import { makeWith } from '../src/client/client.js';
@@ -451,7 +455,10 @@ describe('interactive transactions', () => {
 		expect(error).toMatchObject({ cause: rejection });
 		expect(cancels).toBe(1);
 
-		const lost = new CallTerminatedError();
+		const lost = new SurrealCallTerminatedError({
+			method: 'query',
+			reason: 'disconnected',
+		});
 		const ambiguous = usingHandle({
 			send: async () => [],
 			commit: async () => {
@@ -539,10 +546,12 @@ describe('interactive transactions', () => {
 	});
 
 	it('rejects an unavailable interactive transaction before starting the body', async () => {
-		const sdk = new Surreal();
+		// A connection whose layer provides no interactive transactions.
 		const missing = makeClient({
-			query: sdk.query.bind(sdk),
-			transaction: sdk.transaction.bind(sdk),
+			runEffect: (program) =>
+				Effect.runPromise(
+					Effect.provideService(program, Surreal, {} as never),
+				),
 		});
 		const unavailable = fake({
 			begin: unsupported('interactive transaction'),

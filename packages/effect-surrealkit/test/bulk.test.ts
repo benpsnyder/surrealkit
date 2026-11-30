@@ -8,13 +8,7 @@ import {
 	Schema,
 	Stream,
 } from 'effect';
-import {
-	CallTerminatedError,
-	CborCodec,
-	ConnectionUnavailableError,
-	ExpressionError,
-	Surreal,
-} from 'surrealdb';
+import { CborCodec, Surreal, SurrealCallTerminatedError } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 
 import { makeWith } from '../src/client/client.js';
@@ -556,7 +550,11 @@ describe('bulk writes', () => {
 				collect: async (request, signal) => {
 					sent.push(request);
 					if (sent.length === 3) {
-						if (lost) throw new CallTerminatedError();
+						if (lost)
+							throw new SurrealCallTerminatedError({
+								method: 'query',
+								reason: 'disconnected',
+							});
 						return [false];
 					}
 					return transport.collect(request, signal);
@@ -576,7 +574,7 @@ describe('bulk writes', () => {
 				chunksCommitted: 2,
 				rowsCommitted: 4,
 				cause: lost
-					? { cause: expect.any(CallTerminatedError) }
+					? { cause: expect.any(SurrealCallTerminatedError) }
 					: expect.any(StatementWriteOutcomeError),
 			});
 			expect(sent).toHaveLength(3);
@@ -589,7 +587,10 @@ describe('bulk writes', () => {
 	});
 
 	it('reports unknown interactive and atomic-batch commits without replay', async () => {
-		const lost = new CallTerminatedError();
+		const lost = new SurrealCallTerminatedError({
+			method: 'query',
+			reason: 'disconnected',
+		});
 		const lifecycle: Array<string> = [];
 		let batches = 0;
 		const scripted = scriptedTransport({ numbers: collectRows }).transport;
@@ -719,7 +720,9 @@ describe('bulk writes', () => {
 					expect(preflight).toMatchObject({
 						cause: {
 							_tag: 'StatementRequestError',
-							cause: expect.any(ExpressionError),
+							cause: expect.objectContaining({
+								_tag: 'SurrealEncodeError',
+							}),
 							message: expect.stringContaining(
 								`contains a ${keyword} statement`,
 							),

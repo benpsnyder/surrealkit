@@ -517,9 +517,10 @@ describe.skipIf(!engineConfigured)(
 				),
 			);
 			expect(error).toBeInstanceOf(StatementRequestError);
-			expect(error).toHaveProperty('cause', {
-				_tag: 'SurrealEncodeError',
-			});
+			expect(error).toHaveProperty(
+				'cause',
+				expect.objectContaining({ _tag: 'SurrealEncodeError' }),
+			);
 			expect(error.message).toMatch(
 				/contains a RETURN statement which is followed by another statement/u,
 			);
