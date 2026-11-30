@@ -64,6 +64,7 @@ import { recording, traced } from './internal/trace.js';
 import {
 	contextRunner,
 	type Request,
+	type Signal,
 	sdkTransport,
 	sending,
 	type Transport,
@@ -92,7 +93,7 @@ import {
 export interface Queryable {
 	readonly runEffect: <A, E>(
 		program: Effect.Effect<A, E, Surreal>,
-		options?: { readonly signal?: AbortSignal | undefined },
+		options?: { readonly signal?: Signal | undefined },
 	) => PromiseLike<A>;
 }
 

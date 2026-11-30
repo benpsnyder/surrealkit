@@ -20,12 +20,14 @@ import {
 	Uuid,
 } from 'surrealdb';
 
+import type { CallOptions } from 'surrealdb/promise';
+
 import type { AnyStatement } from '../../statement/statement.js';
 import type { RunOptions } from '../client.js';
 import { LiveRegistrationError, UnsupportedCapability } from './classify.js';
 
-/** The abort signal a request takes. */
-export type Signal = AbortSignal;
+/** The abort signal a request takes, as the SDK names it. */
+export type Signal = NonNullable<CallOptions['signal']>;
 
 /** One statement of a request: its original bindings and the names they were sent under. */
 export interface RequestPart {
@@ -149,7 +151,7 @@ export type Runner = <A, E>(
 export interface EffectRunner {
 	readonly runEffect: <A, E>(
 		program: Effect.Effect<A, E, Surreal>,
-		options?: { readonly signal?: AbortSignal | undefined },
+		options?: { readonly signal?: Signal | undefined },
 	) => PromiseLike<A>;
 }
 
@@ -251,7 +253,7 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 			signal,
 		);
 	};
-	const collect = (request: Request, signal: Signal) => {
+	const collect = (request: Request, signal: Signal | undefined) => {
 		const once = boundOf(request);
 		return run(
 			Effect.flatMap(Effect.service(Surreal), (db) => db.query(once)),
@@ -353,7 +355,7 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 			// The owner can then kill the exact query before releasing the connection.
 			const ids = await collect(
 				{ ...request, mode: 'query' },
-				connectionSignal ?? new AbortController().signal,
+				connectionSignal,
 			);
 			const [id] = ids;
 			if (ids.length !== 1 || !(id instanceof Uuid))
