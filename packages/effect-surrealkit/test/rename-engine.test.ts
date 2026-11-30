@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { Effect, Result, Schema } from 'effect';
-import { DateTime, ExpressionError, RecordId } from 'surrealdb';
+import { DateTime, RecordId } from 'surrealdb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -517,7 +517,9 @@ describe.skipIf(!engineConfigured)(
 				),
 			);
 			expect(error).toBeInstanceOf(StatementRequestError);
-			expect(error).toHaveProperty('cause', expect.any(ExpressionError));
+			expect(error).toHaveProperty('cause', {
+				_tag: 'SurrealEncodeError',
+			});
 			expect(error.message).toMatch(
 				/contains a RETURN statement which is followed by another statement/u,
 			);

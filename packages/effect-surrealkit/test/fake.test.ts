@@ -1,8 +1,7 @@
 import { Effect, Schema } from 'effect';
-import { UnsupportedFeatureError } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
-
 import { bind } from '../src/client/index.js';
+import { UnsupportedCapability } from '../src/client/internal/classify.js';
 import { join, requestPart } from '../src/client/internal/join.js';
 import type { Request } from '../src/client/internal/transport.js';
 import { make } from '../src/statement/index.js';
@@ -141,7 +140,10 @@ describe('scripted execution transport', () => {
 		expect(slots[4]).toEqual({ ok: true, value: undefined });
 		expect(slots[5]).toMatchObject({
 			ok: false,
-			error: { kind: 'Thrown', message: 'An error occurred: denied' },
+			error: {
+				_tag: 'SurrealThrownError',
+				message: 'An error occurred: denied',
+			},
 		});
 		expect(slots[8]).toEqual({ ok: true, value: 3 });
 		expect(slots[9]).toEqual({ ok: true, value: undefined });
@@ -291,19 +293,19 @@ describe('scripted execution transport', () => {
 			begin: unsupported('interactive transaction'),
 		});
 		await expect(interactive.begin?.(signal)).rejects.toBeInstanceOf(
-			UnsupportedFeatureError,
+			UnsupportedCapability,
 		);
 		const { transport: live } = scriptedTransport({
 			read: unsupported('live query'),
 		});
 		await expect(
 			live.live?.(requestFor(read), signal),
-		).rejects.toBeInstanceOf(UnsupportedFeatureError);
+		).rejects.toBeInstanceOf(UnsupportedCapability);
 		const { transport: streamed } = scriptedTransport({
 			read: unsupported('stream'),
 		});
 		await expect(
 			all(streamed.stream(requestFor(read), signal)),
-		).rejects.toBeInstanceOf(UnsupportedFeatureError);
+		).rejects.toBeInstanceOf(UnsupportedCapability);
 	});
 });

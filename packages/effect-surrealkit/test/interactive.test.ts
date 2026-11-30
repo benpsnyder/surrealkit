@@ -10,13 +10,7 @@ import {
 	Tracer,
 } from 'effect';
 import { TestClock } from 'effect/testing';
-import {
-	CallTerminatedError,
-	Features,
-	QueryError,
-	Surreal,
-	UnsupportedFeatureError,
-} from 'surrealdb';
+import { CallTerminatedError, Surreal, SurrealQueryError } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 
 import { makeWith } from '../src/client/client.js';
@@ -34,6 +28,7 @@ import {
 	timed,
 	withTransaction,
 } from '../src/client/index.js';
+import { UnsupportedCapability } from '../src/client/internal/classify.js';
 import type { TransactionHandle } from '../src/client/internal/transport.js';
 import { LiveStatementTypeId, make } from '../src/statement/index.js';
 import { scriptedTransport } from '../src/testing/fake.js';
@@ -432,9 +427,11 @@ describe('interactive transactions', () => {
 	it('maps responding server rejections separately from a lost commit reply', async () => {
 		let cancels = 0;
 		let attempts = 0;
-		const rejection = new QueryError({
-			kind: 'Query',
+		const rejection = new SurrealQueryError({
+			code: -32000,
 			message: 'commit refused',
+			statement: undefined,
+			details: undefined,
 		});
 		const rejected = usingHandle({
 			send: async () => [],
@@ -558,7 +555,7 @@ describe('interactive transactions', () => {
 		expect(refused).toBeInstanceOf(StatementUnsupported);
 		expect(refused).toMatchObject({
 			feature: 'interactive transaction',
-			cause: new UnsupportedFeatureError(Features.Transactions),
+			cause: new UnsupportedCapability('transactions'),
 		});
 	});
 

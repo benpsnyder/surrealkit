@@ -137,7 +137,7 @@ describe.skipIf(!engineConfigured)(
 			});
 			expect(slots[2]).toMatchObject({
 				error: {
-					kind: 'Thrown',
+					_tag: 'SurrealThrownError',
 					message: 'An error occurred: real failure',
 				},
 			});

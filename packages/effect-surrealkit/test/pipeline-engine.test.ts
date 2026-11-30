@@ -220,7 +220,7 @@ describe.skipIf(!engineConfigured)('pipelines on a disposable engine', () => {
 					message: expect.stringMatching(/failed transaction/u),
 				},
 			},
-			{ ok: false, error: { kind: 'Thrown' } },
+			{ ok: false, error: { _tag: 'SurrealThrownError' } },
 			{
 				ok: false,
 				error: {
@@ -290,7 +290,7 @@ describe.skipIf(!engineConfigured)('pipelines on a disposable engine', () => {
 		);
 		expect(slots?.[7]).toMatchObject({
 			ok: false,
-			error: { isTransactionConflict: true },
+			error: { details: { kind: 'TransactionConflict' } },
 		});
 		expect(calls).toEqual({ query: 1, transaction: 0 });
 	});

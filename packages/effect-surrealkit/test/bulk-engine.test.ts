@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { Effect, Schedule, Schema, Stream } from 'effect';
-import { CallTerminatedError, RecordId, ServerError } from 'surrealdb';
+import { RecordId, SurrealCallTerminatedError } from 'surrealdb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { makeWith } from '../src/client/client.js';
@@ -481,7 +481,9 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 		expect(error).toMatchObject({
 			cause: {
 				_tag: 'StatementRequestError',
-				cause: expect.any(ServerError),
+				cause: expect.objectContaining({
+					_tag: expect.stringMatching(/^Surreal\w+Error$/u),
+				}),
 			},
 		});
 		expect(await counter()).toEqual([0]);
@@ -535,7 +537,9 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 		).toEqual({ chunks: 1, rows: 1, results: [undefined] });
 		expect(sends).toBe(2);
 		expect(failedAttempts).toEqual([
-			expect.objectContaining({ isTransactionConflict: true }),
+			expect.objectContaining({
+				details: { kind: 'TransactionConflict' },
+			}),
 		]);
 		expect(observed).toEqual([[0]]);
 		expect(await counter()).toEqual([2]);
@@ -564,7 +568,10 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 					expect(request.sdkRetry).toBe(false);
 					sends++;
 					await sdk.collect(request, signal);
-					throw new CallTerminatedError();
+					throw new SurrealCallTerminatedError({
+						method: 'query',
+						reason: 'disconnected',
+					});
 				},
 			});
 			const error = await failed(
@@ -601,7 +608,10 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 					commit: async () => {
 						commits++;
 						await handle.commit();
-						throw new CallTerminatedError();
+						throw new SurrealCallTerminatedError({
+							method: 'query',
+							reason: 'disconnected',
+						});
 					},
 					cancel: async () => {
 						cancels++;
