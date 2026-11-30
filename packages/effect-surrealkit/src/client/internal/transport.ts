@@ -145,6 +145,22 @@ export type Runner = <A, E>(
 	signal: Signal | undefined,
 ) => Promise<A>;
 
+/** What runs a Promise client's or session's Effects: its `runEffect`. */
+export interface EffectRunner {
+	readonly runEffect: <A, E>(
+		program: Effect.Effect<A, E, Surreal>,
+		options?: { readonly signal?: AbortSignal | undefined },
+	) => PromiseLike<A>;
+}
+
+/** A Runner over a Promise client or session of `surrealdb/promise`. */
+export const promiseRunner =
+	(db: EffectRunner): Runner =>
+	(effect, signal) =>
+		Promise.resolve(
+			db.runEffect(effect, signal === undefined ? undefined : { signal }),
+		);
+
 /** A Runner over the context an Effect of the SDK's Effect API runs in. */
 export const contextRunner =
 	(context: Context.Context<Surreal>): Runner =>
@@ -204,7 +220,8 @@ class Cancelled {
  * The transport over the SDK's `Surreal` service. Every call is an Effect
  * that `run` runs on the caller's connection and session.
  */
-export const sdkTransport = (run: Runner): Transport => {
+export const sdkTransport = (source: Runner | EffectRunner): Transport => {
+	const run = typeof source === 'function' ? source : promiseRunner(source);
 	// One request, encoded once and sent again as it is on a retry. Separate
 	// requests may reuse a bindings object with different SQL.
 	const requests = new WeakMap<Request, BoundQuery>();

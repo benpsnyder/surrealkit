@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { Effect, Result, Schema } from 'effect';
+import { Surreal } from 'surrealdb';
 import {
 	afterAll,
 	beforeAll,
@@ -124,18 +125,35 @@ describe.skipIf(!engineConfigured)('pipelines on a disposable engine', () => {
 
 	const counted = () => {
 		const calls = { query: 0, transaction: 0 };
+		const counting =
+			(key: 'query' | 'transaction', call: (...args: never) => unknown) =>
+			(...args: never) => {
+				calls[key]++;
+				return Reflect.apply(call, undefined, args);
+			};
 		const db: Queryable = {
-			// A Vitest spy would observe the lazy SDK Query with .then() and send it too.
-			query: ((...args: Array<unknown>) => {
-				calls.query++;
-				return Reflect.apply(engine.db.query, engine.db, args);
-			}) as Queryable['query'],
-			transaction: <R extends Array<unknown>>(
-				...args: Parameters<Queryable['transaction']>
-			) => {
-				calls.transaction++;
-				return engine.db.transaction<R>(...args);
-			},
+			runEffect: (program, options) =>
+				engine.db.runEffect(
+					Effect.flatMap(Effect.service(Surreal), (sdk) =>
+						Effect.provideService(
+							program,
+							Surreal,
+							Object.create(sdk, {
+								query: { value: counting('query', sdk.query) },
+								queryAnswers: {
+									value: counting('query', sdk.queryAnswers),
+								},
+								transaction: {
+									value: counting(
+										'transaction',
+										sdk.transaction,
+									),
+								},
+							}),
+						),
+					),
+					options,
+				),
 		};
 		const transport = sdkTransport(db);
 		const send = vi.fn(transport.send);

@@ -336,16 +336,7 @@ export class SurrealClient extends Context.Service<SurrealClient, Client>()(
  * const client = make(db);
  */
 export const make = (db: Queryable, _options?: ClientOptions): Client =>
-	makeWith(
-		sdkTransport((effect, signal) =>
-			Promise.resolve(
-				db.runEffect(
-					effect,
-					signal === undefined ? undefined : { signal },
-				),
-			),
-		),
-	);
+	makeWith(sdkTransport(db));
 
 /**
  * A client over the SDK's Effect API: the `Surreal` service in context, with

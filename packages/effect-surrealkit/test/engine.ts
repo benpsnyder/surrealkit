@@ -121,8 +121,8 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 				),
 		};
 	};
-	const session = async (): Promise<Session> => {
-		const handle = await sdk.newSession();
+	const session = async (fork: boolean): Promise<Session> => {
+		const handle = await (fork ? sdk.fork() : sdk.newSession());
 		return {
 			...facade(handle),
 			use: handle.use,
@@ -164,8 +164,8 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 		transaction: (queries) =>
 			Promise.resolve(sdk.transaction(queries.map((q) => bound(q)))),
 		version: async () => ({ version: await sdk.version() }),
-		newSession: session,
-		forkSession: session,
+		newSession: () => session(false),
+		forkSession: () => session(true),
 	};
 };
 

@@ -187,16 +187,18 @@ export const conflictingSession = <S extends Queryable>(
 				? Effect.fail(conflict())
 				: Reflect.apply(db.transaction, db, [queries, options]),
 	});
-	const wrap = (db: Connection): Connection => {
-		const replaced = overrides(db);
-		return new Proxy(db, {
-			get: (target, key) => {
-				if (Object.hasOwn(replaced, key)) return replaced[key];
-				const value: unknown = Reflect.get(target, key, target);
-				return typeof value === 'function' ? value.bind(target) : value;
-			},
-		});
-	};
+	// The SDK's service is frozen: the replaced calls shadow its own on an
+	// object that inherits every other member from it.
+	const wrap = (db: Connection): Connection =>
+		Object.create(
+			db,
+			Object.fromEntries(
+				Object.entries(overrides(db)).map(([key, value]) => [
+					key,
+					{ value, enumerable: true },
+				]),
+			),
+		) as Connection;
 	const runEffect: Queryable['runEffect'] = (program, options) =>
 		session.runEffect(
 			Effect.flatMap(Effect.service(Surreal), (db) =>
