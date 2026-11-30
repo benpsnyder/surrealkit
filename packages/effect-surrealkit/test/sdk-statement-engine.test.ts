@@ -20,6 +20,12 @@ import {
 import { make, SdkStatementKey } from '../src/statement/statement.js';
 import { engineConfigured, engineSkipReason } from './engine.js';
 
+if (!engineConfigured) {
+	console.warn(
+		`[effect-surrealkit] SDK statement suite skipped: ${engineSkipReason}`,
+	);
+}
+
 const layer = Surreal.layer({
 	namespace: Namespace('sdk'),
 	database: Database('sdk'),
@@ -119,8 +125,4 @@ describe.skipIf(!engineConfigured)('the SDK runs a statement', () => {
 			expect(exit.value).toMatchObject({ reason: 'surprise' });
 		}
 	});
-});
-
-describe.skipIf(engineConfigured)('the SDK runs a statement', () => {
-	it.skip(engineSkipReason, () => {});
 });
