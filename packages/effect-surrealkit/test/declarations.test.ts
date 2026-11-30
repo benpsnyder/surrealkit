@@ -206,18 +206,17 @@ describe('declaration emit in a pnpm consumer', () => {
 		};
 		place('uuidv7', '1.2.1', []);
 		place('@surrealdb/cbor', '2.0.0-alpha.4', []);
-		place('@surrealdb/sqon', '0.2.1', [
-			['@surrealdb/cbor', '2.0.0-alpha.4'],
-			['uuidv7', '1.2.1'],
-		]);
-		place('surrealdb', PEER_VERSIONS.surrealdb, [
-			['@surrealdb/sqon', '0.2.1'],
-		]);
 		// effect is large and has no dependencies: link it in place.
 		link(
 			join(modules, 'effect'),
 			join(entry('effect', PEER_VERSIONS.effect), 'effect'),
 		);
+		// The SDK's dependencies, and effect, its peer, beside it.
+		place('surrealdb', PEER_VERSIONS.surrealdb, [
+			['@surrealdb/cbor', '2.0.0-alpha.4'],
+			['uuidv7', '1.2.1'],
+			['effect', PEER_VERSIONS.effect],
+		]);
 		const self = join(
 			entry('effect-surrealkit', '0.1.0'),
 			'effect-surrealkit',
