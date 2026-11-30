@@ -21,6 +21,7 @@ import { createServer } from 'node:net';
 
 import { Layer, Redacted } from 'effect';
 import {
+	AccessName,
 	BoundQuery,
 	Database,
 	Namespace,
@@ -39,10 +40,10 @@ import { sdkTransport } from '../src/client/internal/transport.js';
 export interface Db {
 	readonly sdk: SdkClient;
 	readonly runEffect: SdkClient['runEffect'];
-	readonly query: (
+	readonly query: <R extends unknown[] = unknown[]>(
 		sql: string | BoundQuery,
 		bindings?: Readonly<Record<string, unknown>>,
-	) => Pending;
+	) => Pending<R>;
 	readonly transaction: <R extends unknown[] = unknown[]>(
 		queries: ReadonlyArray<string | BoundQuery>,
 	) => Promise<R>;
@@ -66,9 +67,12 @@ export interface Transaction {
 
 /** A second session of a {@link Db}. */
 export interface Session extends Omit<Db, 'close'> {
-	readonly use: SessionHandle['use'];
-	readonly signup: SessionHandle['signup'];
-	readonly signin: SessionHandle['signin'];
+	readonly use: (target: {
+		readonly namespace?: string;
+		readonly database?: string;
+	}) => Promise<void>;
+	readonly signup: (credentials: Credentials) => Promise<unknown>;
+	readonly signin: (credentials: Credentials) => Promise<unknown>;
 	readonly closeSession: () => Promise<void>;
 	readonly close: () => Promise<void>;
 }
@@ -78,8 +82,16 @@ type SdkClient = SurrealClient<any>;
 type SessionHandle = Awaited<ReturnType<SdkClient['newSession']>>;
 
 /** What `query` gives: its results when awaited, or each statement's answer. */
-export interface Pending extends PromiseLike<unknown[]> {
-	readonly collect: () => Promise<unknown[]>;
+/** A record user's credentials, as the suites write them. */
+export interface Credentials {
+	readonly namespace: string;
+	readonly database: string;
+	readonly access: string;
+	readonly variables: Readonly<Record<string, unknown>>;
+}
+
+export interface Pending<R extends unknown[] = unknown[]> extends Promise<R> {
+	readonly collect: () => Promise<R>;
 	readonly responses: () => Promise<
 		ReadonlyArray<
 			| { readonly success: true; readonly result: unknown }
@@ -88,6 +100,13 @@ export interface Pending extends PromiseLike<unknown[]> {
 	>;
 }
 
+const branded = (credentials: Credentials) => ({
+	namespace: Namespace(credentials.namespace),
+	database: Database(credentials.database),
+	access: AccessName(credentials.access),
+	variables: { ...credentials.variables },
+});
+
 const bound = (
 	sql: string | BoundQuery,
 	bindings?: Readonly<Record<string, unknown>>,
@@ -95,13 +114,15 @@ const bound = (
 
 // biome-ignore lint/suspicious/noExplicitAny: a session and the client share these calls
 const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
-	const query = (
+	const query = <R extends unknown[] = unknown[]>(
 		sql: string | BoundQuery,
 		bindings?: Readonly<Record<string, unknown>>,
-	): Pending => {
-		let sent: Promise<unknown[]> | undefined;
+	): Pending<R> => {
+		let sent: Promise<R> | undefined;
 		const collect = () => {
-			sent ??= Promise.resolve(sdk.query(bound(sql, bindings)));
+			sent ??= Promise.resolve(
+				sdk.query(bound(sql, bindings)) as Promise<R>,
+			);
 			return sent;
 		};
 		return {
@@ -109,6 +130,9 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 			// biome-ignore lint/suspicious/noThenProperty: a query is awaited as its results
 			then: (onFulfilled, onRejected) =>
 				collect().then(onFulfilled, onRejected),
+			catch: (onRejected) => collect().catch(onRejected),
+			finally: (onFinally) => collect().finally(onFinally),
+			[Symbol.toStringTag]: 'Promise',
 			responses: async () =>
 				(
 					(await sdk.queryAnswers(
@@ -125,9 +149,17 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 		const handle = await (fork ? sdk.fork() : sdk.newSession());
 		return {
 			...facade(handle),
-			use: handle.use,
-			signup: handle.signup,
-			signin: handle.signin,
+			use: (target) =>
+				handle.use({
+					...(target.namespace !== undefined && {
+						namespace: Namespace(target.namespace),
+					}),
+					...(target.database !== undefined && {
+						database: Database(target.database),
+					}),
+				}),
+			signup: (credentials) => handle.signup(branded(credentials)),
+			signin: (credentials) => handle.signin(branded(credentials)),
 			closeSession: () => handle.close(),
 			close: () => handle.close(),
 		};
@@ -168,6 +200,10 @@ const facade = (sdk: any): Omit<Db, 'close' | 'sdk'> & { sdk: SdkClient } => {
 		forkSession: () => session(true),
 	};
 };
+
+/** A client of a server at `url`, with no credentials. */
+export const connectUrl = async (url: string): Promise<Db> =>
+	wrap((await SurrealClient.connect(url as `ws://${string}`)) as SdkClient);
 
 const wrap = (sdk: SdkClient): Db => ({
 	...facade(sdk),

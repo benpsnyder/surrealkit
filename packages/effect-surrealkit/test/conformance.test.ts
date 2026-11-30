@@ -9,17 +9,7 @@
  * version and asserts both, so a run on either engine fails when the engine
  * stops behaving as recorded here.
  */
-import {
-	DateTime,
-	Decimal,
-	Duration,
-	Features,
-	RecordId,
-	type Surreal,
-	type SurrealSession,
-	Table,
-	UnsupportedFeatureError,
-} from 'surrealdb';
+import { DateTime, Decimal, Duration, RecordId, Table } from 'surrealdb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -27,14 +17,17 @@ import {
 	isConflict,
 	isRecordExists,
 	serverKind,
+	UnsupportedCapability,
 } from '../src/client/internal/classify.js';
 import * as S from '../src/index.js';
 import { idRange, param, select } from '../src/statement/index.js';
 import {
+	type Db,
 	type Engine,
 	engineConfigured,
 	engineSkipReason,
 	interactiveTransactions,
+	type Session,
 	startEngine,
 	within,
 } from './engine.js';
@@ -49,15 +42,15 @@ if (!engineConfigured) {
 
 describe.skipIf(!engineConfigured)('engine conformance', () => {
 	let engine: Engine;
-	let db: Surreal;
+	let db: Db;
 
 	/** The results of one request, one entry per SurrealQL statement. */
 	const query = (
 		sql: string,
 		bindings?: Record<string, unknown>,
-		session: Pick<SurrealSession, 'query'> = db,
+		session: Pick<Db, 'query'> = db,
 	): Promise<unknown[]> =>
-		within(Promise.resolve(session.query<unknown[]>(sql, bindings)));
+		within(Promise.resolve(session.query(sql, bindings)));
 
 	beforeAll(async () => {
 		engine = await startEngine();
@@ -1578,7 +1571,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 	});
 
 	describe('permissions, as a record user', () => {
-		let user: SurrealSession;
+		let user: Session;
 		const asUser = (sql: string) => query(sql, undefined, user);
 
 		beforeAll(async () => {
@@ -2176,10 +2169,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 			if (!interactiveTransactions) {
 				await expect(
 					within(db.beginTransaction()),
-				).rejects.toMatchObject({
-					constructor: UnsupportedFeatureError,
-					feature: Features.Transactions,
-				});
+				).rejects.toBeInstanceOf(UnsupportedCapability);
 				return;
 			}
 			await query(
@@ -2507,7 +2497,7 @@ describe.skipIf(!engineConfigured)('engine conformance', () => {
 	});
 
 	describe('record links, graph steps, FETCH and recursive paths', () => {
-		let user: SurrealSession;
+		let user: Session;
 		const asUser = (sql: string) => query(sql, undefined, user);
 		/** Record ids as text, sorted: the engine does not promise an order. */
 		const ids = (value: unknown): unknown =>
