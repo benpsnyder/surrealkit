@@ -19,9 +19,10 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 
-import { Layer, Redacted } from 'effect';
+import { Effect, Layer, Redacted } from 'effect';
 import {
 	AccessName,
+	Auth,
 	BoundQuery,
 	Database,
 	Namespace,
@@ -432,10 +433,13 @@ const connect = async (
 	_options: EngineOptions,
 ): Promise<Db> => {
 	const sdk = (await SurrealClient.connect(url as `ws://${string}`, {
-		auth: {
-			username: 'root',
-			password: Redacted.make('root'),
-		} as never,
+		// The server's root user, asked again after a reconnect.
+		auth: Auth.provider(
+			Effect.succeed({
+				username: 'root',
+				password: Redacted.make('root'),
+			}),
+		),
 	})) as SdkClient;
 	await sdk.query(
 		`DEFINE NAMESPACE ${namespace}; USE NS ${namespace}; DEFINE DATABASE ${namespace};`,
