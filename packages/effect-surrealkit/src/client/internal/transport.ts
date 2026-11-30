@@ -15,8 +15,8 @@ import {
 	BoundQuery,
 	Capability,
 	LiveQueryId,
-	Surreal,
 	type QueryChunk,
+	Surreal,
 	Duration as SurrealDuration,
 	Uuid,
 } from 'surrealdb';
