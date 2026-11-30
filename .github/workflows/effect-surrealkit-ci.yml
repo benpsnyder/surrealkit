@@ -54,7 +54,8 @@ jobs:
                   node-version: ${{ matrix.node }}
 
             # Like vite-plugin-ci.yml: the package commits a bun.lock, not a
-            # package-lock.json; effect and surrealdb are pinned exactly.
+            # package-lock.json; surrealdb and @surrealdb/node come from git
+            # refs, which npm 11 installs.
             - name: Install dependencies
               run: npm install
 
@@ -237,7 +238,7 @@ jobs:
             fail-fast: false
             matrix:
                 # `surrealkit test --exec` needs SurrealDB 4.0 from 1.0.0-rc.1, and the
-                # JS SDK this package pins (2.2) supports it.
+                # 3.0 JS SDK this package is developed on supports it.
                 surrealdb: ["v4.0.0"]
         services:
             surrealdb:
