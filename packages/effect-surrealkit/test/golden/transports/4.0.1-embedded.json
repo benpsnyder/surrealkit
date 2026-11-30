@@ -31,7 +31,7 @@
 		"stream": {
 			"supported": true,
 			"requests": 1,
-			"serverTiming": true
+			"serverTiming": false
 		},
 		"withTransaction": {
 			"supported": true,
