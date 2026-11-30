@@ -11,6 +11,7 @@ import { Surreal } from 'surrealdb';
 
 import { analyzeSync } from '../analyze/analyze.js';
 import type { HoleDelimiters } from '../analyze/lexer.js';
+import { serverKind } from '../client/internal/classify.js';
 import { engineClient } from './database.js';
 import { TestingError } from './errors.js';
 
@@ -133,10 +134,10 @@ const isTimeout = (error: unknown): boolean => {
 		typeof at === 'object' && at !== null && depth < 8;
 		at = (at as { readonly cause?: unknown }).cause, depth++
 	) {
-		const { kind, details } = at as {
-			readonly kind?: unknown;
+		const { details } = at as {
 			readonly details?: { readonly kind?: unknown } | null;
 		};
+		const kind = serverKind(at) ?? (at as { readonly kind?: unknown }).kind;
 		if (
 			kind === 'Query' &&
 			typeof details === 'object' &&
