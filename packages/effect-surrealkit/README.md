@@ -3149,12 +3149,18 @@ Registering a live source requires a supported transport such as WebSocket.
 The Stream exposes `Loading`, `Current` with the decoded result, and `Stale`.
 After a transient disconnect, it reacquires listeners on the restored session
 and reads the current result. Periodic reads (every 30 seconds by default)
-also pick up changes in visibility that produced no notification. Reads and
-registrations use the same session. For a child SDK session, pass its owning
-connection to `make(session, { connection: db })`. Changing the database or
-access token ends that observation. Start a new one after a token rotation,
-identity change or permanent disconnect. Interrupting
-the Stream releases the listeners.
+also pick up changes in visibility that produced no notification. Reads,
+registrations and connection events all go through the `runEffect` of the
+client or session given to `make`, so they share one session and its own
+connection: a child session (`client.newSession()`, `session.fork()`) needs
+nothing more, and no other connection can be named as its owner. Closing a
+session publishes no event; the observer reads the session's `closed` flag
+before each read, before delivering a snapshot and on each reconcile tick, and
+ends with `WatchQueryClosed` (reason `session-closed`). A session closed while
+the observer waits for a notification is therefore noticed at the next tick,
+within `reconcileEvery`. Changing the database or access token ends that
+observation. Start a new one after a token rotation, identity change or
+permanent disconnect. Interrupting the Stream releases the listeners.
 
 Use the current snapshot for display or cache refresh. For processing every
 committed change, keep a durable journal and checkpoint. On SDK 2.2.2, a

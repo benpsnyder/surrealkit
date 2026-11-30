@@ -134,8 +134,11 @@ export interface Transport {
 	) => () => void;
 	/** Verify that a separately supplied event source actually owns this session. */
 	readonly verifyWatchOwner?: () => PromiseLike<boolean>;
-	/** SDK child disposal does not publish a lifecycle event. */
-	readonly isWatchSessionValid?: () => boolean;
+	/**
+	 * Whether the session is still open. Closing a session publishes no
+	 * lifecycle event, so a watch asks before each read and on its timer.
+	 */
+	readonly isWatchSessionValid?: () => boolean | PromiseLike<boolean>;
 }
 
 /**
@@ -319,6 +322,17 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 			);
 			return () => controller.abort();
 		},
+		// The session's own flag: a closed session refuses its calls and
+		// publishes nothing. A client that cannot run the check any more
+		// answers open, and the read that follows fails as it is.
+		isWatchSessionValid: () =>
+			run(
+				Effect.flatMap(Effect.service(Surreal), (db) => db.closed),
+				undefined,
+			).then(
+				(closed) => !closed,
+				() => true,
+			),
 		collect: (request, signal) =>
 			request.mode === 'atomic'
 				? collectAtomic(request, signal)
