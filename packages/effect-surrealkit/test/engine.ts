@@ -79,7 +79,6 @@ export interface Session extends Omit<Db, 'close'> {
 
 // biome-ignore lint/suspicious/noExplicitAny: the client's capabilities differ by transport
 type SdkClient = SurrealClient<any>;
-type SessionHandle = Awaited<ReturnType<SdkClient['newSession']>>;
 
 /** What `query` gives: its results when awaited, or each statement's answer. */
 /** A record user's credentials, as the suites write them. */
