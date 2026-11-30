@@ -251,7 +251,11 @@ const withTransport = (rpc: string, via: 'ws' | 'http'): URL => {
 	return url;
 };
 
-const embeddedEngine = async (namespace?: string): Promise<Db> => {
+/** The embedded engine, in memory, with the engine's own options. */
+export const embeddedEngine = async (
+	namespace?: string,
+	engine?: object,
+): Promise<Db> => {
 	const { NodeEngine } = await import('@surrealdb/node');
 	const layer = Surreal.layer(
 		namespace === undefined
@@ -260,7 +264,14 @@ const embeddedEngine = async (namespace?: string): Promise<Db> => {
 					namespace: Namespace(namespace),
 					database: Database(namespace),
 				},
-	).pipe(Layer.provideMerge(NodeEngine.layer({ storage: 'memory' })));
+	).pipe(
+		Layer.provideMerge(
+			NodeEngine.layer({
+				storage: 'memory',
+				...(engine !== undefined && { engine }),
+			}),
+		),
+	);
 	return wrap((await SurrealClient.connect(layer)) as SdkClient);
 };
 

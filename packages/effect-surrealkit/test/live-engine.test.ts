@@ -12,7 +12,9 @@ import * as S from '../src/index.js';
 import { add, eq, gt, live, param, readAs } from '../src/statement/index.js';
 import { layerFrom, recordUser } from '../src/testing/index.js';
 import {
+	type Db,
 	type Engine,
+	embeddedEngine,
 	engineConfigured,
 	engineSkipReason,
 	liveQueries,
@@ -74,7 +76,7 @@ const setup = `
 	DEFINE FIELD secret ON l7_private TYPE string PERMISSIONS FOR select NONE;
 `;
 
-const liveIds = async (db: Surreal, sql = 'INFO FOR TABLE l7_item;') => {
+const liveIds = async (db: Db, sql = 'INFO FOR TABLE l7_item;') => {
 	const [info] = await db
 		.query<[{ readonly lives: Record<string, string> }]>(sql)
 		.collect();
@@ -575,13 +577,8 @@ it
 	.each(disabledConfigurations)(
 	'embedded 4.0.1 still delivers notifications with %j',
 	async (options) => {
-		const { createNodeEngines } = await import('@surrealdb/node');
-		const db = new Surreal({ engines: createNodeEngines(options) });
+		const db = await embeddedEngine('live_disabled', options);
 		try {
-			await db.connect('mem://', {
-				namespace: 'live_disabled',
-				database: 'live_disabled',
-			});
 			await db
 				.query(
 					'DEFINE TABLE l7_item SCHEMAFULL; DEFINE FIELD n ON l7_item TYPE int; DEFINE FIELD label ON l7_item TYPE string;',
