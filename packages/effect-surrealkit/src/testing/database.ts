@@ -23,6 +23,7 @@ import { TestingError } from './errors.js';
 
 /** A second session of a {@link Connection}, as `newSession` gives it. */
 export interface SessionHandle extends Queryable {
+	readonly query: (text: string) => PromiseLike<ReadonlyArray<unknown>>;
 	readonly use: (target: {
 		readonly namespace?: Namespace;
 		readonly database?: DatabaseName;
