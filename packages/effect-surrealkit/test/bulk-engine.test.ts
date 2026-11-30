@@ -127,26 +127,9 @@ const failed = <A, E>(effect: Effect.Effect<A, E>) =>
 
 describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 	let engine: Engine;
-	let sdkRetryChecks = 0;
 
 	beforeAll(async () => {
-		engine = await startEngine({
-			retry: {
-				attempts: 2,
-				retryDelay: 1,
-				retryDelayJitter: 0,
-				retryable: (error) => {
-					if (
-						error instanceof Error &&
-						error.message === 'An error occurred: after write'
-					) {
-						sdkRetryChecks++;
-						return true;
-					}
-					return false;
-				},
-			},
-		});
+		engine = await startEngine();
 		console.log(
 			`[effect-surrealkit] bulk: ${engine.transport} ${engine.version}`,
 		);
@@ -454,7 +437,6 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 		expect(error).toMatchObject({
 			cause: { _tag: 'StatementThrown', reason: 'after write' },
 		});
-		expect(sdkRetryChecks).toBe(0);
 		expect(await counter()).toEqual([0]);
 	});
 

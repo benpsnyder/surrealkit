@@ -39,23 +39,7 @@ describe.skipIf(!engineConfigured)('timing on a disposable engine', () => {
 	let engine: Engine;
 
 	beforeAll(async () => {
-		engine = await startEngine({
-			retry: {
-				attempts: 2,
-				retryDelay: 1,
-				retryDelayJitter: 0,
-				retryable: (error) => {
-					if (
-						!(error instanceof Error) ||
-						error.message !==
-							'An error occurred: timing retry probe'
-					)
-						return false;
-					retryChecks++;
-					return true;
-				},
-			},
-		});
+		engine = await startEngine();
 		console.log(
 			`[effect-surrealkit] timing: ${engine.mode} engine ${engine.version}`,
 		);
