@@ -114,6 +114,47 @@ describe.skipIf(!engineConfigured)('streams on a disposable engine', () => {
 		else expect(elapsed).toBeLessThan(1000);
 	});
 
+	it('a reader that leaves without aborting ends the request', async () => {
+		let settled = false;
+		const transport = sdkTransport((effect, signal) =>
+			Promise.resolve(
+				engine.db.runEffect(
+					effect,
+					signal === undefined ? undefined : { signal },
+				),
+			).finally(() => {
+				settled = true;
+			}),
+		);
+		const frames = transport
+			.stream(
+				{
+					mode: 'query',
+					sql: read.sql,
+					bindings: {},
+					parts: [
+						{
+							statement: read,
+							bindings: {},
+							sent: {},
+							offset: 0,
+							slots: 1,
+						},
+					],
+				},
+				new AbortController().signal,
+			)
+			[Symbol.asyncIterator]();
+		expect(await frames.next()).toMatchObject({
+			value: { kind: 'row', value: ordered[0] },
+		});
+		await frames.return?.(undefined);
+		for (let wait = 0; wait < 50 && !settled; wait++)
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(settled).toBe(true);
+		expect(await engine.db.query(read.sql)).toEqual([ordered]);
+	});
+
 	it('V6.2: taking the first row aborts and consumes no more frames; the connection serves the next query', async () => {
 		const transport = sdkTransport(engine.db);
 		let sent = 0;

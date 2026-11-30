@@ -620,6 +620,12 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 				}
 			};
 			const once = boundOf(request);
+			// The request ends with the caller's signal, or when the reader
+			// leaves before its end.
+			const controller = newController();
+			const stop = () => controller.abort();
+			if (signal.aborted) stop();
+			else signal.addEventListener('abort', stop, { once: true });
 			run(
 				Effect.flatMap(Effect.service(Surreal), (db) =>
 					Effect.flatMap(
@@ -649,7 +655,7 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 									),
 					),
 				),
-				signal,
+				controller.signal,
 			).then(
 				(streamed) => {
 					buffered = !streamed;
@@ -667,25 +673,30 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 					wake?.();
 				},
 			);
-			for (;;) {
-				const next = queue.shift();
-				if (next !== undefined) {
-					if (queue.length === 0) {
-						const go = resume;
-						resume = undefined;
-						go?.();
+			try {
+				for (;;) {
+					const next = queue.shift();
+					if (next !== undefined) {
+						if (queue.length === 0) {
+							const go = resume;
+							resume = undefined;
+							go?.();
+						}
+						yield next;
+						continue;
 					}
-					yield next;
-					continue;
+					if (ended !== undefined) {
+						if ('error' in ended) throw ended.error;
+						break;
+					}
+					await new Promise<void>((resolve) => {
+						wake = resolve;
+					});
+					wake = undefined;
 				}
-				if (ended !== undefined) {
-					if ('error' in ended) throw ended.error;
-					break;
-				}
-				await new Promise<void>((resolve) => {
-					wake = resolve;
-				});
-				wake = undefined;
+			} finally {
+				signal.removeEventListener('abort', stop);
+				if (ended === undefined) stop();
 			}
 			if (!buffered) return;
 			const slots = await answers(request, signal);
