@@ -242,10 +242,11 @@ encode instead of reaching SurrealDB (see
 an `effect-surrealkit` that exports `EmptyObject`.
 
 `manifest.ts` records under `peers` the versions the generated code is
-written and tested against, `effect` 4.1.7 and `surrealdb` 3.0.0-alpha.5
-(`PEER_VERSIONS` of `effect-surrealkit/emitter`); 1.0.0-rc.4 still recorded
-4.1.5 and 2.2.2. A project that compares its generated files byte for byte
-(`surrealkit compile --check`) regenerates them.
+written and tested against, `effect` 4.2.1 and `surrealdb` 3.0.0-alpha.5
+(`PEER_VERSIONS` of `effect-surrealkit/emitter`); 1.0.0-rc.6 recorded
+`effect` 4.1.7, and 1.0.0-rc.4 still recorded 4.1.5 and 2.2.2. A project
+that compares its generated files byte for byte (`surrealkit compile
+--check`) regenerates them.
 
 ### What changes for existing users of the client
 
