@@ -58,8 +58,10 @@ SurrealKit treats a module as desired state and applies every non-sequence `DEFI
 differ only when the selected modules define the same entity more than once — for
 example `DEFINE FIELD OVERWRITE f …` followed by `DEFINE FIELD IF NOT EXISTS f …`, which
 raw SurrealQL ignores and SurrealKit applies. Such a module is ambiguous and gets warning
-`definition-duplicate`; the document then describes what `sync` would deploy, so a
-compile and an introspection of a synced database agree.
+`definition-duplicate`; when `[definitions] strict_duplicates = true` or
+`--strict-duplicates` is enabled, cross-file duplicates of `table`, `field`, `index`,
+`event`, `function`, or `analyzer` become `severity: "error"`. Otherwise the document then
+describes what `sync` would deploy, so a compile and an introspection of a synced database agree.
 
 Measured against the golden corpus (section 17), when SurrealKit's embedded engine was 3.3.0:
 applying the golden corpus to that engine and to a `surrealdb/surrealdb:v3.3.0` server produces
@@ -603,7 +605,7 @@ reason, in its configuration. Codes are stable identifiers; reasons are not.
 | `field-computed-kind-undeclared` | warning | `COMPUTED` without `TYPE`. |
 | `field-value-input-conditional` | warning | `VALUE` reads `$value`/`$input` and has a fallback; conservative contract applied. |
 | `function-optional-arg-not-trailing` | warning | An optional argument precedes a required one. |
-| `definition-duplicate` | warning | The selected modules define the same entity more than once (section 1). |
+| `definition-duplicate` | warning (or error under `strict_duplicates` for cross-file `table`/`field`/`index`/`event`/`function`/`analyzer`) | The selected modules define the same entity more than once (section 1). |
 | `field-kind-undeclared` | info | A non-computed field has no `TYPE`. |
 | `field-parent-implicit` | info | A nested field's parent path is not declared. |
 | `assert-unrecognized` | info | `ASSERT` is outside the recognised subset. |

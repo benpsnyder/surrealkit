@@ -349,6 +349,12 @@ directory or `--folder` value from becoming setup or prune activity. Use
 where no module applies to any target remains an error rather than a successful
 no-op.
 
+When `[definitions] strict_duplicates = true` is set in `surrealkit.toml` (or
+`--strict-duplicates` is passed to `sync`, `compile`, or `typegen`),
+definitions of `table`, `field`, `index`, `event`, `function`, or `analyzer`
+that span multiple schema files are refused before connecting or emitting outputs.
+Duplicates within a single file and other definition kinds remain warnings.
+
 ### Dependencies
 
 `depends_on` orders application, so a module is never applied before what it
@@ -569,7 +575,10 @@ engine = "3.3"
 
 A module that defines the same entity twice gets the warning
 `definition-duplicate`, since raw SurrealQL and SurrealKit's `OVERWRITE` would
-deploy it differently. A `DEFINE PARAM` whose `VALUE` changes every time it is
+deploy it differently. Set `[definitions] strict_duplicates = true` in
+`surrealkit.toml` (or pass `--strict-duplicates`) to promote cross-file
+duplicates of `table`, `field`, `index`, `event`, `function`, or `analyzer` to
+errors in `compile`, `sync`, and `typegen`. A `DEFINE PARAM` whose `VALUE` changes every time it is
 evaluated (`time::now()`, `rand::uuid()`) gets the error
 `param-value-nondeterministic`: its stored value would make every compile
 different.

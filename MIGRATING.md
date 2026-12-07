@@ -597,6 +597,26 @@ level. Two new commands, also MCP tools (`compat_status`, `compat_raise`):
   the `MIGRATE EXISTING ROWS` clause to add. Raise the level only once every
   node runs 4.0.
 
+### 23. Strict cross-file duplicate definitions (`1.0.0-rc.7`)
+
+Nothing changes by default: duplicate definitions keep emitting the
+`definition-duplicate` warning as before.
+
+Projects that want cross-file redefinitions refused can opt in via
+`surrealkit.toml` or CLI:
+
+```toml
+[definitions]
+strict_duplicates = true
+```
+
+Or pass `--strict-duplicates` to `surrealkit compile`, `surrealkit sync`, or
+`surrealkit typegen`. When enabled, any `table`, `field`, `index`, `event`,
+`function`, or `analyzer` defined across distinct schema files becomes an error
+(`sync` and `typegen` refuse before connecting to a database; `compile` emits
+`severity: "error"` under `definition-duplicate`). Same-file duplicates and
+other kinds stay warnings.
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module
