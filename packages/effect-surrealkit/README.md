@@ -3599,7 +3599,8 @@ const test = Effect.gen(function* () {
 | `loadSchema(text)` | Runs more schema text in the `TestDatabase`. |
 | `recordUser({ access, variables? })` | Signs a new record user up through a `DEFINE ACCESS … TYPE RECORD` and returns `{ session, client }`, a client running as that session, closed with the scope: what a restricted session sees, row and field permissions included. |
 | `schemaDrift(store)` | The differences between what a store registry declares and what the `TestDatabase` defines, as a list (empty for a match): a declared table that is missing or of another kind, a relation whose `ENFORCED` flag or endpoint tables differ, and a declared index that is missing, of another kind or over other fields. It reads `INFO FOR DB STRUCTURE` and `INFO FOR TABLE … STRUCTURE`, which SurrealDB 3.3 and 4.0 answer alike. |
-| `expectIndex(statement, input, index)`, `expectNoIndex(…)` | Succeed when the engine's plan of a `SELECT` does (does not) read `index`; otherwise an `IndexExpectationError` naming the indexes it does read. `explain(statement, input)` returns the plan and its indexes. |
+| `expectIndex(statement, input, index)`, `expectNoIndex(…)` | Succeed when the engine's plan of a `SELECT` does (does not) read `index`; otherwise an `IndexExpectationError` naming the indexes it does read. `explain(statement, input)` returns the plan, its `indexes` and its `keyRanges`. |
+| `expectKeyRange(statement, input, table)` | Succeeds when the engine's plan of a `SELECT` reads `table` by a range of its record ids, which SurrealDB 4.0 does for a condition on the leading named parts of a record id; otherwise a `KeyRangeExpectationError` whose `sources` name what the plan reads rows from. `keyRangesOf(plan)` lists the key ranges of a plan. The plan names it reads are those of SurrealDB 4.0.1. |
 | `fake(script)`, `fakeLayer(script)` | A client without an engine. It answers each statement by name with a value, a scripted reply, or a function of its encoded bindings. `calls` records requests and lifecycle operations. |
 | `result(value)`, `thrown(message)`, `conflict()`, `failure(message)` | Reply constructors for ordinary result slots and failures. `thrown(message, { events })` is the message thrown inside an event, as SurrealDB 4.0 reports it, `events` naming each event it passed through, outermost first. |
 | `checkConstraintErrors` | An effect over `SurrealClient` that defines the table `effect_surrealkit_constraint_check` with a unique index, writes a duplicate value and an id that exists, removes the table, and returns `{ indexConflict, recordExists, got }`: whether each failed as `StatementIndexConflict` and `StatementRecordExists`, and the tag each failed with. Run it against a disposable database on a new engine version before relying on the two errors. |
@@ -3614,6 +3615,33 @@ tree of `{ operator, attributes, children }` nodes in which a node that reads
 an index names it as `attributes.index` (an `IndexScan` for `=`, a range, and
 `ORDER BY` with `LIMIT`) and a table scan names none; `test/testing.test.ts`
 pins the plan of each builder shape on both engines.
+
+`expectKeyRange` reads the same plan for another node. On SurrealDB 4.0 a
+table whose record id names its parts (`DEFINE FIELD id ON reading TYPE
+[city: string, at: datetime]`) is read by a range of its record ids, with no
+index, when the conditions fix the leading parts: `WHERE city = $city`, and
+`WHERE city = $city AND at >= $start`, plan as a `KeyRangeScan` node whose
+attributes name the `table`, the fixed parts as `key` (`city = 'London'`) and
+the bounds on the next part as `range`. A condition that fixes no leading
+part (`WHERE at >= $start` alone) plans as a `TableScan` under a `Filter`,
+which is what the expectation is for:
+
+```ts
+const inCity = select(ReadingTable)
+  .where((row) => eq(row.city, param('city', SurrealSchema.String)))
+  .build('readings of a city');
+yield* expectKeyRange(inCity, { city: 'London' }, 'reading');
+```
+
+A record-id range given as the subject is not a choice of the planner and
+is not listed: `FROM reading:[…]..[…]` plans as a `RecordIdScan`, and the
+`type::record(…)` call that `idRange` and `recordId` build as a `Values`
+node, a value known only when the statement runs. **These names are specific
+to the engine version.** They are the ones SurrealDB 4.0.1 writes, pinned in
+`test/testing.test.ts` ("key ranges"); a plan is not a stable interface, so
+after an engine upgrade a failing expectation may mean that the names
+changed, not the plan. SurrealDB 3.3 has neither named parts nor the node,
+and the expectation always fails there.
 
 The scripted client is the real client over a scripted transport, so it
 refuses what the real one refuses before anything would be sent: a binding
