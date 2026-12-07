@@ -95,9 +95,12 @@ fn assert_no_errors(label: &str, doc: &SchemaDocument) {
 
 #[test]
 fn the_corpus_reads_cleanly_through_every_structure_adapter() {
-	for (version, adapter) in
-		[("3.2.4", "structure-3.2"), ("3.3.0", "structure-3.3"), ("4.0.0", "structure-4.0")]
-	{
+	for (version, adapter) in [
+		("3.2.4", "structure-3.2"),
+		("3.3.0", "structure-3.3"),
+		("4.0.0", "structure-4.0"),
+		("4.0.2", "structure-4.0"),
+	] {
 		let doc = fixture_document(version);
 		assert_no_errors(version, &doc);
 		assert_eq!(doc.provenance.adapter, adapter);
@@ -538,10 +541,17 @@ fn snapshot_text(value: &Value) -> String {
 /// only what the engine reports differently.
 #[test]
 fn the_snapshot_files_are_in_the_form_a_capture_writes() {
-	let dir = corpus_dir().join("introspection").join("4.0.0");
-	for file in ["db.info.json", "db.structure.json", "tables.info.json", "tables.structure.json"] {
-		let text = std::fs::read_to_string(dir.join(file)).expect(file);
-		assert!(text == snapshot_text(&read_json(&dir.join(file))), "{file} is in another form");
+	for version in ["4.0.0", "4.0.2"] {
+		let dir = corpus_dir().join("introspection").join(version);
+		for file in
+			["db.info.json", "db.structure.json", "tables.info.json", "tables.structure.json"]
+		{
+			let text = std::fs::read_to_string(dir.join(file)).expect(file);
+			assert!(
+				text == snapshot_text(&read_json(&dir.join(file))),
+				"{version}/{file} is in another form"
+			);
+		}
 	}
 }
 

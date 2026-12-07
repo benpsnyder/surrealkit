@@ -710,7 +710,7 @@ database as root.
 Gated modules live outside `schema/` on purpose: SurrealKit's own suite
 (`schema_state::tests::splitting_and_preparing_agree_with_surrealdb`) applies every file
 under a `schema/` directory in the repository, alone, to a default-capability engine on
-every CI lane (embedded 4.0.0 and a 4.0.1 server), and checks that splitting
+every CI lane (embedded 4.0.2 and a 4.0.2 server), and checks that splitting
 and `OVERWRITE` preparation agree with SurrealDB (and `32_named_ids.v4.0.surql` with them,
 by name, since every lane is a 4.0 engine). Every `schema/` file therefore has to be
 portable and free of duplicate definitions; the typegen corpus's files are applied after the

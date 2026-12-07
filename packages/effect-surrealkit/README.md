@@ -3329,7 +3329,7 @@ JavaScript's safe range, decimals, NaN and infinities, datetimes and
 durations with nanoseconds, UUIDs, bytes, sets, geometry, composite
 record IDs, and nested lists and objects.
 
-| Capability | 4.0.1 embedded | 4.0.1 WebSocket | 4.0.1 HTTP | 3.3.4 WebSocket | 3.3.4 HTTP |
+| Capability | 4.0.2 embedded | 4.0.2 WebSocket | 4.0.2 HTTP | 3.3.4 WebSocket | 3.3.4 HTTP |
 | --- | --- | --- | --- | --- | --- |
 | JavaScript SDK | 3.0.0-alpha.6 | 3.0.0-alpha.6 | 3.0.0-alpha.6 | 3.0.0-alpha.5 | 3.0.0-alpha.5 |
 | `run` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
@@ -3923,7 +3923,7 @@ counts transport calls for each execution method.
 
 The engine, statement, field-presence, analyzer and conformance suites need
 a real engine. A plain `bun run test` runs them on the in-process, in-memory
-engine of `@surrealdb/node` (SurrealDB 4.0.1; a dev dependency). Set one of these to run
+engine of `@surrealdb/node` (SurrealDB 4.0.2; a dev dependency). Set one of these to run
 them against a server instead, which is also the only way to run the JSON
 round trips over HTTP `/sql`; the embedded engine has no HTTP endpoint, so
 those are skipped (with a notice) without a server:
@@ -3944,8 +3944,8 @@ under `SURREAL_TRANSPORT=http`. Seven lanes are pinned: `embedded`,
 `binary-3.3`, `binary-3.3-http`, `remote-3.3`, `remote-3.3-http`,
 `remote-4.0` and `remote-4.0-http`. A lane is named by major and minor
 version, but its list is pinned against one exact release: `embedded` against
-the `@surrealdb/node` engine (4.0.1), the `binary-3.3` and `remote-3.3` lists
-against SurrealDB 3.3.4, and the `remote-4.0` lists against 4.0.1, the server
+the `@surrealdb/node` engine (4.0.2), the `binary-3.3` and `remote-3.3` lists
+against SurrealDB 3.3.4, and the `remote-4.0` lists against 4.0.2, the server
 the CI workflow starts. The transport matrix test compares with a golden named
 by the exact version (`test/golden/transports/<version>-<transport>.json`) and
 skips where there is none, so on another patch release of the same minor

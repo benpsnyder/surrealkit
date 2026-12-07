@@ -11,7 +11,7 @@ export const manifest = {
 		kind: "compile",
 		modules: ["default"],
 		surrealkit: "1.0.0-rc.7",
-		engine: "4.0.0",
+		engine: "4.0.2",
 		adapter: "structure-4.0",
 	},
 	tables: ["member_of", "person", "team"],

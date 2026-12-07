@@ -11,7 +11,7 @@ export const manifest = {
 		kind: "compile",
 		modules: ["schema-gated/20_experimental_files.surql", "schema-gated/30_relations.v3.3.surql", "schema-gated/31_module.v4.0.surql", "schema-gated/32_named_ids.v4.0.surql", "schema/01_tables.surql", "schema/02_kinds.surql", "schema/03_ids.surql", "schema/04_fields.surql", "schema/05_declared_parent.v4.0.surql", "schema/05_nested.surql", "schema/06_references.surql", "schema/07_functions_params.surql", "schema/08_indexes_events.surql", "schema/09_access_sequences.surql", "schema/10_api_config.surql"],
 		surrealkit: "1.0.0-rc.7",
-		engine: "4.0.0",
+		engine: "4.0.2",
 		adapter: "structure-4.0",
 	},
 	tables: ["id_int", "id_union"],
