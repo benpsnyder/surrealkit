@@ -1224,6 +1224,54 @@ describe('record ids from their key parts, and id ranges', () => {
 		expect(() => week.only().limit(2)).toThrow(/at most one row/);
 	});
 
+	it('take the parts of a record id that names them by name, and write the array key in declared order', () => {
+		const { ReadingTable, SampleTable } = Corpus;
+		const city = param('city', SurrealSchema.String);
+		const at = param('at', SurrealSchema.DateTime);
+		// `DEFINE FIELD id ON reading TYPE [city: string, at: datetime]`: the
+		// key is the array, whatever order the object lists its parts in.
+		const byName = recordId(ReadingTable, { at, city });
+		expect(sqlOf(byName)).toBe('type::record(s"reading", [$city, $at])');
+		expect(Object.keys(paramsOf(byName)).sort()).toEqual(['at', 'city']);
+		expect(codecOf(byName)).toBe(ReadingTable.id);
+		// By position it is what it always was.
+		expect(sqlOf(recordId(ReadingTable, [city, at]))).toBe(sqlOf(byName));
+		expect(
+			sqlOf(
+				recordId(SampleTable, {
+					channel: 3,
+					at,
+					device: param('device', SurrealSchema.Uuid),
+				}),
+			),
+		).toBe('type::record(s"sample", [$device, 3, $at])');
+		expect(create(ReadingTable, byName).build().sql).toBe(
+			'CREATE ONLY type::record(s"reading", [$city, $at]) RETURN AFTER;',
+		);
+		// A range bound is a key, so it takes the names too.
+		const week = select(
+			ReadingTable,
+			idRange(ReadingTable, {
+				from: { city, at: param('start', SurrealSchema.DateTime) },
+				to: { at: param('end', SurrealSchema.DateTime), city },
+			}),
+		);
+		expect(week.build().sql).toBe(
+			'SELECT * FROM type::record(s"reading", [$city, $start]..[$city, $end]);',
+		);
+		// The parts are fields of the row: a condition on the leading one is
+		// what SurrealDB 4.0 plans as a key range (test/testing.test.ts).
+		expect(
+			select(ReadingTable)
+				.where((row) => eq(row.city, city))
+				.build().sql,
+		).toBe('SELECT * FROM ⟨reading⟩ WHERE city = $city;');
+		// A table whose id is an object key keeps its object key.
+		expect(
+			sqlOf(recordId(Corpus.IdObjectTable, { region: 'eu', n: 1 })),
+		).toBe('type::record(s"id_object", { "region": s"eu", "n": 1 })');
+	});
+
 	it('refuse at runtime what the types refuse', () => {
 		const untypedRange = idRange as unknown as (
 			table: unknown,
@@ -1243,6 +1291,23 @@ describe('record ids from their key parts, and id ranges', () => {
 			/nest no array or object inside a key/,
 		);
 		expect(() => untypedId(IdArrayTable, [])).toThrow(/at least one part/);
+		// Named parts: every one of them, and no other.
+		expect(() =>
+			untypedId(Corpus.ReadingTable, { city: 'London' }),
+		).toThrow('a key of `reading` also needs `at`');
+		expect(() =>
+			untypedId(Corpus.ReadingTable, {
+				city: 'London',
+				at: param('at', SurrealSchema.DateTime),
+				day: 1,
+			}),
+		).toThrow(
+			'`day` is not part of a key of `reading`, whose parts are city, at',
+		);
+		// An unnamed array key takes no names: it is read as an object key.
+		expect(
+			sqlOf(untypedId(IdArrayTable, { city: 'London' }) as never),
+		).toBe('type::record(s"id_array", { "city": s"London" })');
 		const untypedSelect = select as unknown as (
 			table: unknown,
 			subject: unknown,

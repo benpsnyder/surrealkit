@@ -228,6 +228,7 @@ export {
 	type KeyParams,
 	type KeyPart,
 	type KeyParts,
+	type NamedKeyOf,
 	type RangeBounds,
 	type RangeParams,
 	type RecordKeyOf,

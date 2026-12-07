@@ -89,6 +89,14 @@ import {
 	PersonMerge,
 	type PersonRow,
 	PersonTable,
+	ReadingContent,
+	ReadingCreate,
+	ReadingId,
+	ReadingMerge,
+	ReadingRow,
+	ReadingTable,
+	SampleRow,
+	SampleTable,
 	TeamCreate,
 	TeamId,
 	TeamTable,
@@ -1327,6 +1335,272 @@ describe.skipIf(!engineConfigured)('statements on a disposable engine', () => {
 			expect(rows.every((row) => row.id.id[0] === 'leeds')).toBe(true);
 			const one = await ok(client.run(week.only().build(), input));
 			expect(one?.id.id[0]).toBe('leeds');
+		});
+	});
+
+	// SurrealDB 4.0: `DEFINE FIELD id ON reading TYPE [city: string, at:
+	// datetime]` (the corpus module `schema-gated/32_named_ids.v4.0.surql`).
+	// What the generated modules rely on is pinned here on the engine: the
+	// shape of `components`, and that every row carries the parts.
+	describe('a record id that names its parts', () => {
+		const at = (iso: string) => new DateTime(iso);
+		const strict = { onExcessProperty: 'error' } as const;
+		const byName = recordId(ReadingTable, {
+			city: param('city', SurrealSchema.String),
+			at: param('at', SurrealSchema.DateTime),
+		});
+		const createReading = create(ReadingTable, byName)
+			.content(param('reading', ReadingCreate))
+			.build('create reading');
+		const readings: ReadonlyArray<readonly [string, string, number]> = [
+			['leeds', '2024-01-01T00:00:00Z', 4.5],
+			['leeds', '2024-01-02T00:00:00Z', 5.5],
+			['leeds', '2024-01-03T00:00:00Z', 6.5],
+			['york', '2024-01-02T00:00:00Z', 3.5],
+		];
+
+		beforeAll(async () => {
+			if (engine.majorVersion < 4) return;
+			for (const [city, iso, celsius] of readings) {
+				await ok(
+					client.run(createReading, {
+						city,
+						at: at(iso),
+						reading: { celsius },
+					}),
+				);
+			}
+		});
+
+		it('is listed by INFO … STRUCTURE as the plain tuple with its components beside it', async () => {
+			if (engine.majorVersion < 4) return;
+			const fieldsOf = async (table: string) => {
+				const [info] = await engine.db.query<
+					[{ fields: Array<Record<string, unknown>> }]
+				>(`INFO FOR TABLE ${table} STRUCTURE;`);
+				return info.fields;
+			};
+			const reading = await fieldsOf('reading');
+			// The parts are not fields of the table's definition.
+			expect(reading.map((field) => field.name)).toEqual([
+				'celsius',
+				'id',
+			]);
+			expect(reading[1]).toMatchObject({
+				kind: '[string, datetime]',
+				components: [
+					{ kind: 'string', name: 'city', position: 0 },
+					{ kind: 'datetime', name: 'at', position: 1 },
+				],
+			});
+			const sample = await fieldsOf('sample');
+			expect(sample[0]).toMatchObject({
+				name: 'id',
+				kind: '[uuid, int, datetime]',
+				components: [
+					{ kind: 'uuid', name: 'device', position: 0 },
+					{ kind: 'int', name: 'channel', position: 1 },
+					{ kind: 'datetime', name: 'at', position: 2 },
+				],
+			});
+			// The generated descriptors name the same parts, in the same order.
+			for (const [descriptor, fields] of [
+				[ReadingTable, reading],
+				[SampleTable, sample],
+			] as const) {
+				const id = fields.find((field) => field.name === 'id');
+				expect(
+					(id?.components as Array<{ name: string }>).map(
+						(component) => component.name,
+					),
+				).toEqual(descriptor.idParts);
+			}
+			// A tuple that names nothing has no components.
+			const [unnamed] = (await fieldsOf('drawn_from')).filter(
+				(field) => field.name === 'id',
+			);
+			expect(unnamed).toMatchObject({ kind: '[uuid, uuid]' });
+			expect(unnamed).not.toHaveProperty('components');
+		});
+
+		it('carries each part in every row, which the generated row schema decodes strictly', async () => {
+			if (engine.majorVersion < 4) return;
+			// What the engine returns, before any decoding.
+			const [raw] = await engine.db.query<
+				[Array<Record<string, unknown>>]
+			>('SELECT * FROM reading ORDER BY id;');
+			expect(raw.map((row) => Object.keys(row).sort())).toEqual(
+				readings.map(() => ['at', 'celsius', 'city', 'id']),
+			);
+			// Exactly that, and nothing else, is what the row schema takes.
+			const rows = raw.map((row) =>
+				Schema.decodeUnknownSync(ReadingRow)(row, strict),
+			);
+			expect(rows.map((row) => [row.city, row.celsius])).toEqual(
+				readings.map(([city, , celsius]) => [city, celsius]),
+			);
+			// Each part is the id's part at its position.
+			for (const row of rows) {
+				expect(row.city).toBe(row.id.id[0]);
+				expect(row.at.equals(row.id.id[1])).toBe(true);
+			}
+			// A row schema that does not know the parts refuses the row, which
+			// is why the emitter has to read the names.
+			const WithoutParts = Schema.Struct({
+				id: ReadingId,
+				celsius: SurrealSchema.Float,
+			});
+			expect(() =>
+				Schema.decodeUnknownSync(WithoutParts)(raw[0], strict),
+			).toThrow(/Expected no excess property\n {2}at \["at"\]/);
+		});
+
+		it('creates, reads, updates and deletes a record by its parts, each result a row with the parts', async () => {
+			if (engine.majorVersion < 4) return;
+			const key = { city: 'hull', at: at('2024-02-01T00:00:00Z') };
+			const created = await ok(
+				client.run(createReading, { ...key, reading: { celsius: 1 } }),
+			);
+			expect(created.id.id[0]).toBe('hull');
+			expect([created.city, created.celsius]).toEqual(['hull', 1]);
+			const read = await ok(
+				client.run(select(ReadingTable, byName).only().build(), key),
+			);
+			expect(read?.at.equals(key.at)).toBe(true);
+			// By position it is the same record.
+			const positional = recordId(ReadingTable, [
+				param('city', SurrealSchema.String),
+				param('at', SurrealSchema.DateTime),
+			]);
+			expect(sqlOf(positional)).toBe(sqlOf(byName));
+			const merged = await ok(
+				client.run(
+					update(ReadingTable, byName)
+						.merge(param('changes', ReadingMerge))
+						.build(),
+					{ ...key, changes: { celsius: 2 } },
+				),
+			);
+			expect([merged?.city, merged?.celsius]).toEqual(['hull', 2]);
+			const replaced = await ok(
+				client.run(
+					update(ReadingTable, byName)
+						.content(param('reading', ReadingContent))
+						.build(),
+					{ ...key, reading: { celsius: 3 } },
+				),
+			);
+			expect([replaced?.city, replaced?.celsius]).toEqual(['hull', 3]);
+			const deleted = await ok(
+				client.run(
+					deleteFrom(ReadingTable, byName)
+						.returning('before')
+						.build(),
+					key,
+				),
+			);
+			expect([deleted?.city, deleted?.celsius]).toEqual(['hull', 3]);
+		});
+
+		it('reads a range of keys by its parts, and compares a part as a field', async () => {
+			if (engine.majorVersion < 4) return;
+			const city = param('city', SurrealSchema.String);
+			const week = select(
+				ReadingTable,
+				idRange(ReadingTable, {
+					from: { city, at: param('start', SurrealSchema.DateTime) },
+					to: { city, at: param('end', SurrealSchema.DateTime) },
+				}),
+			).build();
+			const rows = await ok(
+				client.run(week, {
+					city: 'leeds',
+					start: at('2024-01-02T00:00:00Z'),
+					end: at('2024-01-04T00:00:00Z'),
+				}),
+			);
+			expect(rows.map((row) => row.celsius).sort()).toEqual([5.5, 6.5]);
+			const ofCity = select(ReadingTable)
+				.where((row) => eq(row.city, city))
+				.project((row) => ({ at: row.at, celsius: row.celsius }))
+				.build();
+			const leeds = await ok(client.run(ofCity, { city: 'leeds' }));
+			expect(leeds.map((row) => row.celsius).sort()).toEqual([
+				4.5, 5.5, 6.5,
+			]);
+		});
+
+		it('refuses a write that gives a part another value, NONE included', async () => {
+			if (engine.majorVersion < 4) return;
+			const record = "reading:['leeds', d'2024-01-01T00:00:00Z']";
+			for (const [statement, part, found] of [
+				[`UPDATE ${record} SET city = 'york';`, 'city', "'york'"],
+				[`UPDATE ${record} SET city = NONE;`, 'city', 'NONE'],
+				[`UPSERT ${record} SET at = NONE;`, 'at', 'NONE'],
+				[`UPDATE ${record} MERGE { city: NONE };`, 'city', 'NONE'],
+				[
+					"CREATE reading:['bath', d'2024-01-01T00:00:00Z'] SET celsius = 1, city = NONE;",
+					'city',
+					'NONE',
+				],
+			] as const) {
+				const error = await within(
+					Promise.resolve(engine.db.query(statement)).then(
+						() => undefined,
+						(cause: unknown) => cause,
+					),
+				);
+				expect(String((error as Error)?.message), statement).toBe(
+					`Found ${found} for the \`${part}\` field, but it is part of the record id of \`reading\` and does not match it`,
+				);
+			}
+			// The id's own value is accepted, so a part read back can be sent.
+			const [same] = await engine.db.query<[Array<{ celsius: number }>]>(
+				`UPDATE ${record} SET city = 'leeds';`,
+			);
+			expect(same[0]?.celsius).toBe(4.5);
+		});
+
+		it('holds an integer part as one value in the id and in the row, in either integer profile', async () => {
+			if (engine.majorVersion < 4) return;
+			const device = '018f4e2a-7c1b-7a3e-9f00-0123456789ab';
+			const stamp = "d'2024-03-01T00:00:00Z'";
+			const [small] = await engine.db.query<
+				[Array<Record<string, unknown>>]
+			>(`CREATE sample:[u'${device}', 3, ${stamp}] SET level = 0.5;`);
+			const row = Schema.decodeUnknownSync(SampleRow)(small[0], strict);
+			expect(row.channel).toBe(3);
+			expect(row.channel).toBe(row.id.id[1]);
+			expect(row.device.equals(row.id.id[0])).toBe(true);
+			// Past the safe range the SDK hands both over as a bigint: the
+			// safe-number row refuses it, and a bigint id with a bigint part
+			// (the emitter gives a part its id's profile) takes both.
+			const [large] = await engine.db.query<
+				[Array<Record<string, unknown>>]
+			>(`CREATE sample:[u'${device}', 9007199254740993, ${stamp}];`);
+			expect(typeof large[0]?.channel).toBe('bigint');
+			expect(() =>
+				Schema.decodeUnknownSync(SampleRow)(large[0], strict),
+			).toThrow(/safe JavaScript range/);
+			const BigSample = Schema.Struct({
+				id: SurrealSchema.RecordIdFor('sample', {
+					key: Schema.Tuple([
+						SurrealSchema.Uuid,
+						SurrealSchema.Int64,
+						SurrealSchema.DateTime,
+					]),
+					parts: ['device', 'channel', 'at'],
+				}),
+				device: SurrealSchema.Uuid,
+				channel: SurrealSchema.Int64,
+				at: SurrealSchema.DateTime,
+				level: Schema.optionalKey(SurrealSchema.Float),
+			});
+			const big = Schema.decodeUnknownSync(
+				SurrealSchema.NoneAsAbsent(BigSample),
+			)(large[0], strict);
+			expect(big.channel).toBe(9007199254740993n);
+			expect(big.id.id[1]).toBe(big.channel);
 		});
 	});
 
