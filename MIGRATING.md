@@ -8,8 +8,8 @@ filesystem source set described below. Upgrading and running `surrealkit sync`
 on an existing project re-applies nothing and prunes nothing.
 
 Seven things do need attention, 1.0.0-beta.6 adds five more (8 to 12), and
-1.0.0-beta.7 two more (13 and 14), 1.0.0-beta.8 five more (15 to 19), and
-1.0.0-rc.1 three more (20 to 22). 1.0.0-rc.1 needs SurrealDB 4.0 (20); stay on
+1.0.0-beta.7 two more (13 and 14), 1.0.0-beta.8 five more (15 to 19),
+1.0.0-rc.1 three more (20 to 22), and 1.0.0-rc.7 two more (23 and 24). 1.0.0-rc.1 needs SurrealDB 4.0 (20); stay on
 1.0.0-beta.8 while your servers run 3.x.
 Upgrading from 0.7.0 or any 1.0 beta carries existing state forward; CI checks
 that against every published release, written on SurrealDB 3.3 and carried on
