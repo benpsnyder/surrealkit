@@ -1,0 +1,98 @@
+{
+	"name": "effect-surrealkit",
+	"version": "1.0.0-rc.7",
+	"description": "Effect v4 schemas for SurrealDB values (SDK 3.0), an Effect emitter for SurrealKit schema documents, and typed statements built from the generated modules or analysed from .surql files",
+	"license": "Apache-2.0",
+	"type": "module",
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./emitter": {
+			"types": "./dist/emitter.d.ts",
+			"import": "./dist/emitter.js"
+		},
+		"./statement": {
+			"types": "./dist/statement.d.ts",
+			"import": "./dist/statement.js"
+		},
+		"./functions": {
+			"types": "./dist/functions.d.ts",
+			"import": "./dist/functions.js"
+		},
+		"./client": {
+			"types": "./dist/client.d.ts",
+			"import": "./dist/client.js"
+		},
+		"./analyze": {
+			"types": "./dist/analyze.d.ts",
+			"import": "./dist/analyze.js"
+		},
+		"./testing": {
+			"types": "./dist/testing.d.ts",
+			"import": "./dist/testing.js"
+		},
+		"./mapper": {
+			"types": "./dist/mapper.d.ts",
+			"import": "./dist/mapper.js"
+		},
+		"./register": {
+			"types": "./dist/register.d.ts",
+			"import": "./dist/register.js"
+		}
+	},
+	"bin": {
+		"effect-surrealkit": "dist/cli.js"
+	},
+	"typescript": {
+		"contentMapper": {
+			"exec": [
+				"node",
+				"dist/mapper-server.js"
+			],
+			"compilerOptions": [],
+			"dynamicConfig": true
+		}
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE"
+	],
+	"sideEffects": false,
+	"engines": {
+		"node": ">=22.21.1"
+	},
+	"keywords": [
+		"effect",
+		"schema",
+		"surrealdb",
+		"surrealkit"
+	],
+	"peerDependencies": {
+		"@surrealdb/node": "^4.0.0",
+		"effect": "^4.1.7",
+		"surrealdb": "^3.0.0-alpha.6"
+	},
+	"peerDependenciesMeta": {
+		"@surrealdb/node": {
+			"optional": true
+		}
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/surrealdb/surrealkit.git",
+		"directory": "packages/effect-surrealkit"
+	},
+	"homepage": "https://github.com/surrealdb/surrealkit/tree/main/packages/effect-surrealkit#readme",
+	"bugs": {
+		"url": "https://github.com/surrealdb/surrealkit/issues"
+	},
+	"publishConfig": {
+		"access": "public"
+	}
+}
