@@ -37,6 +37,7 @@ import {
 	contains,
 	count,
 	create,
+	declareThrows,
 	deleteFrom,
 	eq,
 	gte,
@@ -578,6 +579,111 @@ describe.skipIf(!engineConfigured)('statements on a disposable engine', () => {
 		const unexpected = await failure(client.run(undeclared));
 		expect(unexpected).toBeInstanceOf(StatementUnexpectedThrow);
 		expect(unexpected).toMatchObject({ reason: 'Unexpected' });
+	});
+
+	it('maps a THROW an event raised to the same typed error, with the events it passed through', async () => {
+		await engine.db.query(`
+			DEFINE TABLE ev_item SCHEMAFULL;
+			DEFINE FIELD units ON ev_item TYPE int;
+			DEFINE EVENT item_check ON ev_item WHEN $event = 'CREATE' THEN { IF $after.units = 0 { THROW 'item_empty' } };
+			DEFINE TABLE ev_batch SCHEMAFULL;
+			DEFINE FIELD units ON ev_batch TYPE int;
+			DEFINE EVENT batch_apply ON ev_batch WHEN $event = 'CREATE' THEN { CREATE ev_item SET units = $after.units };
+		`);
+		const units = { units: SurrealSchema.Int };
+		const item = make({
+			name: 'add item',
+			sql: 'CREATE ev_item SET units = $units RETURN NONE;',
+			params: units,
+			result: Schema.Array(Schema.Never),
+			throws: ['item_empty'],
+			writes: true,
+		});
+		expect(await ok(client.run(item, { units: 3 }))).toEqual([]);
+		const direct = await failure(client.run(item, { units: 0 }));
+		expect(direct).toBeInstanceOf(StatementThrown);
+		expect(direct).toMatchObject({
+			statement: 'add item',
+			reason: 'item_empty',
+			event: 'item_check',
+			events: ['item_check'],
+		});
+
+		// One event's write fires the event that throws: the reason is the
+		// innermost, and the first event is the one this statement fired.
+		const batch = make({
+			name: 'add batch',
+			sql: 'CREATE ev_batch SET units = $units RETURN NONE;',
+			params: units,
+			result: Schema.Array(Schema.Never),
+			throws: ['item_empty'],
+			writes: true,
+		});
+		const nested = await failure(client.run(batch, { units: 0 }));
+		expect(nested).toBeInstanceOf(StatementThrown);
+		expect(nested).toMatchObject({
+			statement: 'add batch',
+			reason: 'item_empty',
+			event: 'batch_apply',
+			events: ['batch_apply', 'item_check'],
+		});
+		// In a transaction too, and nothing of it is written.
+		const inTransaction = await failure(
+			client.transaction([
+				bind(item, { units: 5 }),
+				bind(batch, { units: 0 }),
+			]),
+		);
+		expect(inTransaction).toBeInstanceOf(StatementThrown);
+		expect(inTransaction).toMatchObject({
+			reason: 'item_empty',
+			events: ['batch_apply', 'item_check'],
+		});
+		expect(
+			await engine.db.query(
+				'SELECT VALUE units FROM ev_item; SELECT VALUE units FROM ev_batch;',
+			),
+		).toEqual([[3], []]);
+
+		// A built write declares what the events it fires throw.
+		await engine.db.query(
+			"DEFINE EVENT ev_team_guard ON team WHEN $event = 'CREATE' AND $after.name = 'ev refused' THEN { THROW 'team_refused' };",
+		);
+		const addTeam = declareThrows(
+			create(TeamTable).content(param('team', TeamCreate)).build(),
+			['team_refused'],
+		);
+		const refused = await failure(
+			client.run(addTeam, { team: { name: 'ev refused' } }),
+		);
+		expect(refused).toBeInstanceOf(StatementThrown);
+		expect(refused).toMatchObject({
+			reason: 'team_refused',
+			event: 'ev_team_guard',
+			events: ['ev_team_guard'],
+		});
+		expect(
+			(await ok(client.run(addTeam, { team: { name: 'ev kept' } }))).name,
+		).toBe('ev kept');
+		await engine.db.query('REMOVE EVENT ev_team_guard ON team;');
+
+		// A statement that does not declare the message still gets it
+		// unwrapped, and the event.
+		const undeclared = make({
+			name: 'add undeclared',
+			sql: 'CREATE ev_batch SET units = $units RETURN NONE;',
+			params: units,
+			result: Schema.Array(Schema.Never),
+			writes: true,
+		});
+		const unexpected = await failure(client.run(undeclared, { units: 0 }));
+		expect(unexpected).toBeInstanceOf(StatementUnexpectedThrow);
+		expect(unexpected).toMatchObject({
+			statement: 'add undeclared',
+			reason: 'item_empty',
+			event: 'batch_apply',
+			events: ['batch_apply', 'item_check'],
+		});
 	});
 
 	it('applies a transaction entirely or not at all', async () => {

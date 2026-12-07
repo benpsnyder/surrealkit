@@ -466,6 +466,20 @@ describe('fake', () => {
 			statement: 'guarded',
 			reason: 'No name',
 		});
+		expect('event' in thrownError).toBe(false);
+		// The same message from an event that a write of the statement fired.
+		const inEvent = await failureOf(
+			fake({
+				guarded: thrown('No name', { events: ['accept', 'guard'] }),
+			}).run(guarded, { name: 'x' }),
+		);
+		expect(inEvent).toBeInstanceOf(StatementThrown);
+		expect(inEvent).toMatchObject({
+			statement: 'guarded',
+			reason: 'No name',
+			event: 'accept',
+			events: ['accept', 'guard'],
+		});
 		expect(
 			await Effect.runPromise(
 				client.run(everyone, {}, { retry: Schedule.recurs(3) }),

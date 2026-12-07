@@ -1542,8 +1542,10 @@ unique indexes the text can duplicate a value of, by name (the analyzer
 cannot tell them from the text), so a duplicate on one is a typed
 `StatementIndexConflict` (see [A value that may already be
 taken](#a-value-that-may-already-be-taken)); a statement declared not to
-write is refused one. Only `part` and `sequence` import the
-analyzer, so code that uses only the builders does not bundle it.
+write is refused one. `declareThrows(statement, messages)` adds the `THROW`
+messages that the events a statement fires can raise, which no text shows
+(see [Running statements](#running-statements)). Only `part` and `sequence`
+import the analyzer, so code that uses only the builders does not bundle it.
 
 ### Statements from `.surql` files
 
@@ -2588,8 +2590,8 @@ const client = make(db);
 | --- | --- | --- |
 | `StatementEncodeError` | a binding failed its codec, or its encoded value is not one the SDK sends without loss (`path` says where inside it) | no, nothing was sent |
 | `StatementScopeError` | the client could not safely rename a shared variable, the SDK would discard an atomic binding, or a statement contains transaction control inside a transaction | no, nothing was sent |
-| `StatementThrown<Message>` | a `THROW` the statement declares; in a transaction, `statement` names the one that declares it (`one of …` when several do); `source` and `lines` say where, when the part records them | not by a transaction; a single statement's earlier statements commit on their own |
-| `StatementUnexpectedThrow` | a `THROW` whose message the statement does not declare (a dynamic message), with the thrown text as `reason` and the SDK's error as `cause` | as for `StatementThrown` |
+| `StatementThrown<Message>` | a `THROW` the statement declares, raised by its own text or by an event that a write of it fired (`event` then names that event, and `events` every event the message passed through); in a transaction, `statement` names the one that declares it (`one of …` when several do); `source` and `lines` say where, when the part records them | not by a transaction; a single statement's earlier statements commit on their own |
+| `StatementUnexpectedThrow` | a `THROW` whose message the statement does not declare (a dynamic message, or one an event throws), with the thrown text as `reason`, `event` and `events` when an event threw it, and the SDK's error as `cause` | as for `StatementThrown` |
 | `StatementConflict` | a transaction conflict that `retry` did not resolve | the conflicting transaction rolled back. Earlier independent statements may have committed |
 | `StatementIndexConflict<Index>` | a write would duplicate a value of a unique index the statement declares (`uniqueIndexes`; a write builder declares its table's), named by `index`, which is read from the engine's message ([surrealdb/surrealdb#7652](https://github.com/surrealdb/surrealdb/issues/7652) and [surrealdb/surrealdb#7726](https://github.com/surrealdb/surrealdb/issues/7726) ask for a structured error); in a transaction, `statement` names the one that declares it (`one of …` when several do). Prefer `upsert`, `INSERT IGNORE` or `.onDuplicate(…)` where a taken value is expected | not by that statement, nor by a transaction; a single statement's earlier statements commit on their own |
 | `StatementRecordExists` | a `CREATE` or `INSERT` of a record id that already exists | as for `StatementIndexConflict` |
@@ -2632,6 +2634,54 @@ table: a write that calls a function writing to another table with a
 unique index of the same name reports that index under this name. A
 `block` and a `family` declare no unique index, so a duplicate inside one is
 a `StatementRequestError`.
+
+**A `THROW` inside an event.** When a write fires an event whose body
+throws, SurrealDB does not report it as it reports a `THROW` of the
+statement's own text. The error is `Internal`, not `Thrown`, and its message
+names the event in front of the thrown text, once for every event the
+failure passed through when one event's write fired another:
+
+```text
+Error while processing event check_reading: An error occurred: reading_refused
+Error while processing event copy_batch: Error while processing event check_reading: An error occurred: reading_refused
+```
+
+The client reads that message in the form the conformance suite pins on
+SurrealDB 3.3.4 and 4.0.1 ("a THROW inside an event"). `reason` is the thrown
+text alone (`reading_refused`), matched against the declared messages like
+any other; `event` is the first event named, the one the statement's own
+write fired; and `events` is all of them, outermost first, so its last is the
+event whose body threw. A message nothing declares is a
+`StatementUnexpectedThrow` with the same three fields. A `THROW` of a
+function the event calls is reported as the event's own. An event failure
+that is not a `THROW` (a duplicate on a unique index, a failed cast) has no
+thrown text and stays a `StatementRequestError`, whatever values its message
+quotes: the message is read from the left, an event's name ends at the first
+`: `, and only an event prefix or the `THROW` prefix may follow a name. A
+thrown text therefore keeps any text of its own that looks like one of the
+prefixes. The engine writes an event's name as it is, unescaped, so a
+`THROW` of an event whose name itself contains `: ` is not read and stays a
+`StatementRequestError`.
+
+An event is not part of a statement's text, so nothing derives these
+messages: a builder declares none, and `part` refuses a message its text
+never throws. `declareThrows(statement, messages)` adds them to any
+statement, and the client then fails with a `StatementThrown` typed by them:
+
+```ts
+import { create, declareThrows, param } from 'effect-surrealkit/statement';
+
+const addReading = declareThrows(
+  create(ReadingTable).content(param('reading', ReadingCreate)).build(),
+  ['reading_refused'],
+);
+// run(addReading, { reading }) can fail with
+// StatementThrown<'reading_refused'>, whose `event` is `check_reading`.
+```
+
+Nothing checks the declared messages against the schema: a message no event
+throws is never raised, and one an event throws without being declared is a
+`StatementUnexpectedThrow`. `make` takes the same messages in its `throws`.
 
 An `update` or `delete` by condition may match nothing, so its empty list is
 a result, not an error; so is a denied one (the conformance suite pins
@@ -3551,7 +3601,7 @@ const test = Effect.gen(function* () {
 | `schemaDrift(store)` | The differences between what a store registry declares and what the `TestDatabase` defines, as a list (empty for a match): a declared table that is missing or of another kind, a relation whose `ENFORCED` flag or endpoint tables differ, and a declared index that is missing, of another kind or over other fields. It reads `INFO FOR DB STRUCTURE` and `INFO FOR TABLE … STRUCTURE`, which SurrealDB 3.3 and 4.0 answer alike. |
 | `expectIndex(statement, input, index)`, `expectNoIndex(…)` | Succeed when the engine's plan of a `SELECT` does (does not) read `index`; otherwise an `IndexExpectationError` naming the indexes it does read. `explain(statement, input)` returns the plan and its indexes. |
 | `fake(script)`, `fakeLayer(script)` | A client without an engine. It answers each statement by name with a value, a scripted reply, or a function of its encoded bindings. `calls` records requests and lifecycle operations. |
-| `result(value)`, `thrown(message)`, `conflict()`, `failure(message)` | Reply constructors for ordinary result slots and failures. |
+| `result(value)`, `thrown(message)`, `conflict()`, `failure(message)` | Reply constructors for ordinary result slots and failures. `thrown(message, { events })` is the message thrown inside an event, as SurrealDB 4.0 reports it, `events` naming each event it passed through, outermost first. |
 | `checkConstraintErrors` | An effect over `SurrealClient` that defines the table `effect_surrealkit_constraint_check` with a unique index, writes a duplicate value and an id that exists, removes the table, and returns `{ indexConflict, recordExists, got }`: whether each failed as `StatementIndexConflict` and `StatementRecordExists`, and the tag each failed with. Run it against a disposable database on a new engine version before relying on the two errors. |
 | `indexConflict(index)`, `recordExists()` | A duplicate on the unique index `index`, and a record id that exists, as SurrealDB reports them: `StatementIndexConflict` for a statement that declares `index` (otherwise `StatementRequestError`), and `StatementRecordExists`. |
 | `events(list)`, `unsupported(feature)` | Script a live subscription's events or a feature refusal, such as `{ begin: unsupported('interactive transaction') }`. |

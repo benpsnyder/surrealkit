@@ -317,6 +317,7 @@ export {
 	type AnyStatement,
 	type CheckedInput,
 	type Codec,
+	declareThrows,
 	type Input,
 	isStatement,
 	make,

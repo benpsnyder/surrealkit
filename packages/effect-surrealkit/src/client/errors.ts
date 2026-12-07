@@ -69,6 +69,11 @@ export class StatementRequestError extends Data.TaggedError(
  * The statement raised one of the `THROW` messages it declares. A message
  * it does not declare is a {@link StatementUnexpectedThrow}. When the part
  * that declares the message carries `source` and `throwsAt`, so does this.
+ *
+ * The message may be thrown by an event that a write of the statement
+ * fired. The engine then names the event in front of the message; `reason`
+ * is the thrown text alone, and `event` and `events` say which event it
+ * came through.
  */
 export class StatementThrown<
 	Reason extends string = string,
@@ -79,6 +84,17 @@ export class StatementThrown<
 	readonly source?: string;
 	/** The lines of `source` that throw this message. */
 	readonly lines?: ReadonlyArray<number>;
+	/**
+	 * The event that a write of the statement fired, when the message was
+	 * thrown inside an event: the first of `events`.
+	 */
+	readonly event?: string;
+	/**
+	 * Every event the message passed through, outermost first, when it was
+	 * thrown inside an event. The last is the event whose body threw; the
+	 * ones before it are events whose own writes fired the next.
+	 */
+	readonly events?: ReadonlyArray<string>;
 }> {
 	declare readonly reason: Reason;
 
@@ -95,8 +111,15 @@ export class StatementUnexpectedThrow extends Data.TaggedError(
 	'StatementUnexpectedThrow',
 )<{
 	readonly statement: string;
-	/** The raw thrown text, available for deliberate inspection. */
+	/**
+	 * The thrown text, without the engine's prefixes, available for
+	 * deliberate inspection.
+	 */
 	readonly reason: string;
+	/** As for {@link StatementThrown}: the event a write of the statement fired. */
+	readonly event?: string;
+	/** As for {@link StatementThrown}: every event the message passed through. */
+	readonly events?: ReadonlyArray<string>;
 	readonly cause: unknown;
 }> {
 	override get message(): string {

@@ -39,6 +39,7 @@ import {
 	count,
 	create,
 	type Diff,
+	declareThrows,
 	deleteFrom,
 	div,
 	eq,
@@ -72,6 +73,7 @@ import {
 	stddev,
 	sub,
 	sum,
+	type Thrown,
 	timeMax,
 	timeMin,
 	type UniqueIndexes,
@@ -404,6 +406,29 @@ same<
 	Effect.Effect<
 		readonly [PersonRow, ReadonlyArray<string>, string],
 		StatementError<'Not the owner', 'uniq_email'>,
+		SurrealClient
+	>
+>(true);
+
+// ---- A statement can also declare the messages an event of a table it
+// writes throws: they join its own, and the rest of its type is unchanged.
+
+export const createPersonGuarded = declareThrows(createPerson, [
+	'person_refused',
+]);
+same<Thrown<typeof createPersonGuarded>, 'person_refused'>(true);
+same<Result<typeof createPersonGuarded>, PersonRow>(true);
+same<UniqueIndexes<typeof createPersonGuarded>, 'uniq_email'>(true);
+export const guardedAndRefused = declareThrows(guarded, ['row_refused']);
+same<Thrown<typeof guardedAndRefused>, 'Not the owner' | 'row_refused'>(true);
+export const ranGuarded = run(createPersonGuarded, {
+	person: {} as PersonCreate,
+});
+same<
+	typeof ranGuarded,
+	Effect.Effect<
+		PersonRow,
+		StatementError<'person_refused', 'uniq_email'>,
 		SurrealClient
 	>
 >(true);

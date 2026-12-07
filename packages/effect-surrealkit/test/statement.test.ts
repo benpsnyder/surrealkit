@@ -3,7 +3,12 @@
  * the bindings it collects, and what is refused when a statement is defined.
  */
 import { Exit, Schema } from 'effect';
-import { DateTime, Duration, RecordId } from 'surrealdb';
+import {
+	DateTime,
+	Duration,
+	RecordId,
+	SurrealServerInternalError,
+} from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 
 import * as SurrealSchema from '../src/index.js';
@@ -17,6 +22,7 @@ import {
 	contains,
 	count,
 	create,
+	declareThrows,
 	deleteFrom,
 	eq,
 	gt,
@@ -971,6 +977,56 @@ describe('authored statements', () => {
 			make({ ...made, writes: false, params: {}, result: Schema.Unknown })
 				.writes,
 		).toBe(false);
+	});
+
+	it('declare the messages an event of a written table can THROW, on any statement', () => {
+		const built = create(Corpus.TeamTable)
+			.content(param('team', Corpus.TeamCreate))
+			.build('add team');
+		expect(built.throws).toEqual([]);
+		const declared = declareThrows(built, ['team_refused', 'team_full']);
+		expect(declared.throws).toEqual(['team_refused', 'team_full']);
+		// Everything else is the statement it was given, which is unchanged.
+		expect({ ...declared, throws: [] }).toStrictEqual({ ...built });
+		expect(built.throws).toEqual([]);
+		expect(isStatement(declared)).toBe(true);
+		expect(declared.text).toBe(built.sql);
+		// It classifies by what it now declares.
+		const inEvent = new SurrealServerInternalError({
+			code: -32000,
+			message:
+				'Error while processing event guard: An error occurred: team_full',
+			statement: undefined,
+			kind: 'Internal',
+			details: undefined,
+		});
+		expect(declared.classify(inEvent)).toMatchObject({
+			_tag: 'StatementThrown',
+			statement: 'add team',
+			reason: 'team_full',
+			event: 'guard',
+		});
+		expect(built.classify(inEvent)).toMatchObject({
+			_tag: 'StatementUnexpectedThrow',
+			reason: 'team_full',
+			event: 'guard',
+		});
+		// A message the text itself throws stays declared once.
+		const guard = sequence(
+			part({
+				sql: "IF $n < 0 { THROW 'Negative' };",
+				free: ['n'],
+				throws: ['Negative'],
+			}),
+			part({ sql: 'CREATE t SET n = $n;', free: ['n'] }),
+		).define({
+			name: 'set',
+			params: { n: SurrealSchema.Int },
+			result: Schema.Unknown,
+		});
+		expect(
+			declareThrows(guard, ['Negative', 'row_refused']).throws,
+		).toEqual(['Negative', 'row_refused']);
 	});
 });
 

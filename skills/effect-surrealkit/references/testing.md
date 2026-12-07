@@ -13,7 +13,7 @@ The memory database needs the optional peer `@surrealdb/node` and its peer `@sur
 | `schemaDrift(store)` | list the differences between a store registry and what the database defines |
 | `checkConstraintErrors` | check, on a disposable database, that a duplicate and an existing id still fail as `StatementIndexConflict` and `StatementRecordExists` on this engine version |
 | `verifyStatements({ scopes, schema })` | run what `statements --verify` runs, in process |
-| `fake(script)`, `fakeLayer(script)` | answer each statement by name without an engine, with `result(value)`, `thrown(message)`, `conflict()`, `failure(message)`, `indexConflict(index)` and `recordExists()` |
+| `fake(script)`, `fakeLayer(script)` | answer each statement by name without an engine, with `result(value)`, `thrown(message)` (`thrown(message, { events })` for one an event raised), `conflict()`, `failure(message)`, `indexConflict(index)` and `recordExists()` |
 
 (README, "Testing")
 
