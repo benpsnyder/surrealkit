@@ -28,6 +28,31 @@ Prebuilt binaries are published for:
 - **macOS**: `aarch64-apple-darwin` (Apple Silicon), `x86_64-apple-darwin` (Intel)
 - **Windows**: `x86_64-pc-windows-msvc`
 
+### Installing 1.0.0-rc.7
+
+The methods above install the latest published release. 1.0.0-rc.7 is a tag
+only: it has no prebuilt binary, no image and no crates.io version, and the
+prebuilt release is an older commit. Build it from the tagged commit:
+
+```sh
+cargo install --git https://github.com/benpsnyder/surrealkit --tag surrealkit-1.0.0-rc.7 --locked surrealkit
+surrealkit --version
+```
+
+- It needs **Rust 1.95 or later** (`rust-version` in `Cargo.toml`). `cargo
+  install --git` does not read the repository's `rust-toolchain.toml`, so the
+  toolchain that is active where you run it decides, and an older one is
+  refused (`it requires rustc 1.95 or newer`). With rustup, `cargo +1.95.0
+  install …` selects the version the repository pins and is tested with.
+- `--locked` builds with the committed `Cargo.lock`, so the binary embeds the
+  SurrealDB engine this release is tested on. Without it Cargo resolves the
+  dependencies again and may build another engine.
+- The features are the crate's defaults, as with `cargo install surrealkit`:
+  the CLI with the in-memory engine. Add `--features mcp` for
+  `surrealkit mcp`, which the prebuilt binaries include, and
+  `--features kv-surrealkv` (or `embedded`) for a CLI that opens on-disk
+  engines, as under [Embedded databases](#embedded-databases).
+
 ### Through the `surreal` CLI
 
 SurrealKit is also the `kit` component of the [`surreal` CLI](https://github.com/surrealdb/cli),
