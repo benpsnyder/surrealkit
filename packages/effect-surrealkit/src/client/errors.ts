@@ -4,6 +4,7 @@
  * conflict worth retrying and an answer that is not what was declared.
  */
 import { Data } from 'effect';
+import type { Delivery } from 'surrealdb';
 
 /** A display representation of a request failure leaves raw SDK data private. */
 const requestDisplay = ({
@@ -59,9 +60,19 @@ export class StatementRequestError extends Data.TaggedError(
 	readonly statement: string;
 	readonly message: string;
 	readonly cause: unknown;
+	/**
+	 * Whether the request reached the server, when `cause` is an instance of an
+	 * SDK error class (`isSurrealError(cause)` -> `deliveryOf(cause)`). Absent
+	 * for non-SDK errors or a second installed copy of `surrealdb` (unlike the
+	 * shape-based `serverKind`).
+	 */
+	readonly delivery?: Delivery;
 }> {
 	override toJSON(): unknown {
-		return requestDisplay(this);
+		const base = requestDisplay(this);
+		return this.delivery === undefined
+			? base
+			: { ...base, delivery: this.delivery };
 	}
 }
 

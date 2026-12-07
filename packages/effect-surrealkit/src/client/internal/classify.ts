@@ -1,3 +1,4 @@
+import { deliveryOf, isSurrealError } from 'surrealdb';
 import type { AnyStatement } from '../../statement/statement.js';
 import {
 	StatementConflict,
@@ -278,6 +279,17 @@ export const requestErrorText = (error: unknown): string => {
 	return 'SurrealDB request failed';
 };
 
+export const makeRequestError = (
+	statement: string,
+	cause: unknown,
+): StatementRequestError => {
+	const delivery = isSurrealError(cause) ? deliveryOf(cause) : undefined;
+	const message = requestErrorText(cause);
+	return delivery === undefined
+		? new StatementRequestError({ statement, message, cause })
+		: new StatementRequestError({ statement, message, cause, delivery });
+};
+
 /** The statement that declares a `THROW` message, and where. */
 interface Declarer {
 	readonly statement: string;
@@ -519,9 +531,5 @@ export const classify = <Throws extends string, Unique extends string = never>(
 			cause,
 		});
 	}
-	return new StatementRequestError({
-		statement: name,
-		message: requestErrorText(cause),
-		cause,
-	});
+	return makeRequestError(name, cause);
 };

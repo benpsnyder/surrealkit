@@ -6,10 +6,10 @@ that turns a SurrealKit schema document v2 into typed Effect modules, and
 typed statements built from those modules.
 
 ```sh
-npm i effect-surrealkit effect@4.1.7 surrealdb@3.0.0-alpha.3
+npm i effect-surrealkit effect@4.1.7 surrealdb@3.0.0-alpha.6
 ```
 
-The peers are `effect` 4.1.7 or later and `surrealdb` 3.0.0-alpha.3 or later
+The peers are `effect` 4.1.7 or later and `surrealdb` 3.0.0-alpha.6 or later
 (and `@surrealdb/node` 4 for the test kit's embedded engine), and the package
 needs Node 22.21.1 or later where it runs on Node.
 
@@ -250,8 +250,8 @@ ranges stay server-side.
   are no longer supported or tested; CI tests Node 22.21.1 and 24. 22.21.1 is
   the first Node 22 release on which the `.surql` imports work without a flag
   (see [the content mapper](#importing-surql-files-the-content-mapper)).
-- The `surrealdb` peer is the 3.0 SDK, `^3.0.0-alpha.3`, raised from
-  `^2.1.1`, and `@surrealdb/node`, the optional peer of the test kit's
+- The `surrealdb` peer is the 3.0 SDK, `^3.0.0-alpha.6` (raised from
+  `^3.0.0-alpha.3` for `isSurrealError` and `deliveryOf`), and `@surrealdb/node`, the optional peer of the test kit's
   embedded engine, is `^4.0.0`. The client and the test kit run on the 3.0
   SDK, so a project on SDK 2.x moves to it.
 
@@ -2689,7 +2689,7 @@ const client = make(db);
 | `StatementConflict` | a transaction conflict that `retry` did not resolve | the conflicting transaction rolled back. Earlier independent statements may have committed |
 | `StatementIndexConflict<Index>` | a write would duplicate a value of a unique index the statement declares (`uniqueIndexes`; a write builder declares its table's), named by `index`, which is read from the engine's message ([surrealdb/surrealdb#7652](https://github.com/surrealdb/surrealdb/issues/7652) and [surrealdb/surrealdb#7726](https://github.com/surrealdb/surrealdb/issues/7726) ask for a structured error); in a transaction, `statement` names the one that declares it (`one of …` when several do). Prefer `upsert`, `INSERT IGNORE` or `.onDuplicate(…)` where a taken value is expected | not by that statement, nor by a transaction; a single statement's earlier statements commit on their own |
 | `StatementRecordExists` | a `CREATE` or `INSERT` of a record id that already exists | as for `StatementIndexConflict` |
-| `StatementRequestError` | any other failure of the request: transport, authentication, a SurrealQL error (a duplicate on an index the statement does not declare included), or the SDK refusing to send (a `RETURN` followed by another statement in a transaction), with the SDK's error as `cause` | unknown for a transport failure; otherwise no |
+| `StatementRequestError` | any other failure of the request: transport, authentication, a SurrealQL error (a duplicate on an index the statement does not declare included), or the SDK refusing to send (a `RETURN` followed by another statement in a transaction), with the SDK's error as `cause` and `delivery?: Delivery` (`'never-sent' \| 'outcome-unknown' \| 'answered'`) when `cause` is an SDK error instance (`isSurrealError(cause)`) | `delivery` tells whether the request reached the server; absent for non-SDK errors or a second copy of `surrealdb` |
 | `StatementEmptyResult` | a `create` or `relate` that returns rows (`nonEmpty`) returned NONE or an empty list: SurrealDB reports a write the session may not make as an empty result, without an error, so the session may lack permission | not by that statement |
 | `StatementDecodeError` | the answer of a statement or transaction known not to write (`writes: false`) is not what it declares: the number of results, a value where NONE belongs, or a last result its codec refuses | no |
 | `StatementWriteOutcomeError` | the same, for a request not known to be read-only; `request` names the statement or transaction and `cause` is the `StatementDecodeError` (naming the statement and result), with `committed: true` and a message saying the request succeeded and either its writes are committed (`writes: true`) or it may have written (`writes` unknown) | yes, whatever it wrote is committed: read it back before resending |

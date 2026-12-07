@@ -617,6 +617,17 @@ Or pass `--strict-duplicates` to `surrealkit compile`, `surrealkit sync`, or
 `severity: "error"` under `definition-duplicate`). Same-file duplicates and
 other kinds stay warnings.
 
+### 24. `StatementRequestError.delivery` and `surrealdb` `^3.0.0-alpha.6` (`1.0.0-rc.7`)
+
+`effect-surrealkit`'s `surrealdb` peer floor is now `^3.0.0-alpha.6`. When a
+request fails and is classified into `StatementRequestError`, `error.delivery`
+carries the SDK's `Delivery` classification (`'never-sent'`,
+`'outcome-unknown'`, or `'answered'`) via `isSurrealError(cause) ?
+deliveryOf(cause) : undefined`. Because `isSurrealError` checks `instanceof`,
+`delivery` is absent (`undefined`) when `cause` is a non-SDK error or comes
+from a second installed copy of `surrealdb` (unlike the shape-based
+`serverKind`).
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module
