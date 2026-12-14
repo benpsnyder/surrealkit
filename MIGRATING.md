@@ -703,6 +703,28 @@ count. A decoding failure can follow a successful write. For a missing
 reply, check the database before replay. See the
 [client guide](packages/effect-surrealkit/README.md#bulk-writes).
 
+### 29. MCP commands and offline schema inspection (1.0.0-rc.10)
+
+Editors that generated files through MCP may now receive a refusal.
+If the project uses a configured formatter or emitter, review the project
+and follow the [two approval steps](README.md#configured-commands) for
+writing `typegen` and applying `sync`. Existing pruning confirmation
+does not authorize a command. The CLI keeps its own generation behavior.
+
+For a document from local files use [MCP `compile`](README.md#inspect-a-schema-offline).
+Its result is always schema document v2, even when the project's live
+`typegen` output uses v1. There is no output path to set. Enable `kv-mem`
+when embedding the server to provide the offline engine. The engine uses
+system temporary storage even though no project outputs are written.
+With no named modules, `--all` now compiles the default schema and refuses
+a missing or empty source. Nested CLI invocations read template variables
+from the same discovered project configuration as the MCP compiler.
+
+Rust callers constructing `SyncInput` or `TypegenInput` must now set
+`confirm_commands`. Use `false` for the default. A server created with
+`SurrealKitMcp::new(config)` keeps commands disabled unless the embedding
+application opts in with `.with_configured_commands()`.
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module

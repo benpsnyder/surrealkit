@@ -312,7 +312,11 @@ enum Commands {
 	/// Serve SurrealKit's capabilities to an AI agent over the Model Context
 	/// Protocol, on stdio. The MCP host launches this; you rarely run it by hand.
 	#[cfg(feature = "mcp")]
-	Mcp,
+	Mcp {
+		/// Permit confirmed MCP calls to run project-configured formatters and emitters.
+		#[arg(long)]
+		allow_configured_commands: bool,
+	},
 	/// Introspect the database and generate a typed schema document (JSON).
 	///
 	/// Reads one database: `--target`, else the `primary` target, else the only
@@ -581,7 +585,8 @@ async fn run_offline(args: &Cli) -> Result<bool> {
 			strict_duplicates,
 		} => {
 			warn_unused_connection_flags("compile", args);
-			let project = ProjectConfig::load(None)?;
+			let config = ProjectConfig::discover(&std::env::current_dir()?);
+			let project = ProjectConfig::load(config.as_deref())?;
 			let modules = select_modules(&project, &args.schema, args.all, args.no_deps)?;
 			let typegen_cfg = generation_config(None, false)?;
 			// `sync` and `typegen` write the configured JSON in the configured version; compile
@@ -609,7 +614,7 @@ async fn run_offline(args: &Cli) -> Result<bool> {
 					experimental,
 					// Files and flags only: no SURREALKIT_VAR_* from the environment.
 					vars: TemplateVars {
-						vars: build_project_vars(&raw_vars, None)?,
+						vars: build_project_vars(&raw_vars, config.as_deref())?,
 					},
 					expected_engine: typegen_cfg.engine.clone(),
 					strict_duplicates: *strict_duplicates || project.definitions.strict_duplicates,
@@ -779,7 +784,7 @@ impl log::Log for CliLogger {
 /// stdout carries JSON-RPC framing and nothing else. Progress the CLI would have
 /// printed is captured per tool call and returned in the result instead.
 #[cfg(feature = "mcp")]
-async fn run_mcp(args: &Cli) -> Result<()> {
+async fn run_mcp(args: &Cli, allow_configured_commands: bool) -> Result<()> {
 	use surrealkit::mcp::{ServerConfig, SurrealKitMcp, serve_stdio};
 	use surrealkit::progress::StderrLogger;
 
@@ -814,7 +819,11 @@ async fn run_mcp(args: &Cli) -> Result<()> {
 	let config = ServerConfig::new(root, overrides, vars)?.with_dotenv(dotenv);
 	log::info!("surrealkit mcp: serving {} over stdio", config.root.display());
 
-	serve_stdio(SurrealKitMcp::new(config)).await
+	let mut server = SurrealKitMcp::new(config);
+	if allow_configured_commands {
+		server = server.with_configured_commands();
+	}
+	serve_stdio(server).await
 }
 
 /// Install the process logger. `--verbose` raises the level to `debug`, and
@@ -902,12 +911,20 @@ fn exit(code: i32) -> ! {
 	std::process::exit(code);
 }
 
-#[tokio::main]
-async fn main() {
+fn main() -> std::io::Result<()> {
 	let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-
 	let args = parse_args();
+	let mut runtime = tokio::runtime::Builder::new_multi_thread();
+	// An unoptimised embedded engine needs the same stack budget as our
+	// tests. MCP handles calls on worker threads, unlike the CLI's main future.
+	#[cfg(all(feature = "mcp", debug_assertions))]
+	if matches!(args.command, Commands::Mcp { .. }) {
+		runtime.thread_stack_size(8 * 1024 * 1024);
+	}
+	runtime.enable_all().build()?.block_on(dispatch(args))
+}
 
+async fn dispatch(args: Cli) -> ! {
 	// The MCP server is dispatched before logging is installed, and deliberately
 	// so. Outside `--json`, the CLI logger writes `log::info!` to stdout, which on
 	// the stdio transport is the JSON-RPC channel: every progress line would
@@ -916,8 +933,11 @@ async fn main() {
 	// unrelated target would kill the server at startup instead of being reported
 	// through a tool result.
 	#[cfg(feature = "mcp")]
-	if matches!(args.command, Commands::Mcp) {
-		let code = match run_mcp(&args).await {
+	if let Commands::Mcp {
+		allow_configured_commands,
+	} = args.command
+	{
+		let code = match run_mcp(&args, allow_configured_commands).await {
 			Ok(()) => 0,
 			Err(err) => {
 				eprintln!("error: {err:#}");
@@ -1401,7 +1421,9 @@ async fn run(args: Cli) -> Result<i32> {
 			.await?;
 		}
 		#[cfg(feature = "mcp")]
-		Commands::Mcp => unreachable!("dispatched before logging is installed"),
+		Commands::Mcp {
+			..
+		} => unreachable!("dispatched before logging is installed"),
 		Commands::Typegen {
 			out,
 			stdout,

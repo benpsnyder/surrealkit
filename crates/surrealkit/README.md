@@ -57,6 +57,21 @@ let config = ServerConfig::new(std::env::current_dir()?, DbOverrides::default(),
 serve_stdio(SurrealKitMcp::new(config)).await?;
 ```
 
+The MCP server starts with configured commands disabled. In a trusted
+project, `SurrealKitMcp::new(config).with_configured_commands()` enables
+the option to run a configured formatter or emitter. Applying `sync` and
+writing `typegen` still require `confirm_commands: true` on each call
+that can run one. Set the field to `false` otherwise. Pruning confirmation
+is independent.
+
+Enable `kv-mem` alongside `mcp` to compile local schema files offline.
+The `compile` tool returns a v2 document with no output files, external
+commands or database connection. A build without an in-memory engine
+reports the missing capability when called. The native engine can use
+system temporary storage, including a lock during compilation. It shuts
+down before the response. When embedding a debug build, give the Tokio
+worker threads an 8 MiB stack as the MCP binary does.
+
 SurrealKit builds against SurrealDB 4.0, so the embedded engines are 4.0. It
 needs a SurrealDB 4.0 or later server, and refuses an older one; use
 1.0.0-beta.8 with 3.x. It needs Rust 1.95.
