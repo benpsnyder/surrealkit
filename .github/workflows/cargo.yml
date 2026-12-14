@@ -54,6 +54,11 @@ jobs:
                   cargo check --locked -p surrealkit --lib --no-default-features
                   cargo check --locked -p surrealkit --lib --no-default-features --features mcp
 
+            - name: Check MCP without the CLI or local engine
+              run: |
+                  cargo test --locked -p surrealkit --no-default-features --features mcp --lib --no-run
+                  cargo test --locked -p surrealkit --no-default-features --features mcp --test mcp_contract
+
             - name: Lint (library only)
               run: cargo clippy -p surrealkit --lib --no-default-features --features kv-mem --locked -- -D warnings
 
