@@ -21,9 +21,13 @@ surrealkit = "1.0.0-rc.9"
 
 `default = ["kv-mem", "cli"]`.
 
-The `cli` feature builds the `surrealkit` binary and pulls in the dependencies
-only it needs — `clap`, `inquire`, `rustls` (and its `aws-lc-rs` backend) and
-`tempfile`. Library consumers can drop all of them:
+The `cli` feature builds the command-line application and enables `jwks`.
+With `default-features = false`, a remote-only library can use HTTP and
+WebSocket connections without building a local engine. The HTTP client
+still uses TLS. From rc.10, library users who need the engine's JWKS
+feature can select `features = ["jwks"]` explicitly. This can bring in
+the local engine. Cargo also combines features requested by other crates
+in the same build. Select a storage engine when you actually embed one.
 
 ```toml
 [dependencies]
@@ -34,8 +38,7 @@ Storage engines: `kv-mem` (default), `kv-surrealkv`, and `embedded` for both. Re
 
 The `templates` feature carries `surrealkit init`'s template engine (`cli` enables
 it). The `mcp` feature builds the Model Context Protocol server. `mcp` deliberately
-does not imply `cli`, so you can embed the server without pulling clap, inquire or
-rustls into your tree:
+does not imply `cli`, so you can embed the server without enabling command-line prompts:
 
 ```toml
 [dependencies]
