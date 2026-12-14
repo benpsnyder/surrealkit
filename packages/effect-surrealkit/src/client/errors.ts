@@ -331,7 +331,7 @@ export class BulkWriteError<
 /** The live query ended without the caller closing it. */
 export class LiveQueryClosed extends Data.TaggedError('LiveQueryClosed')<{
 	readonly statement: string;
-	readonly reason: 'killed' | 'disconnected';
+	readonly reason: 'killed' | 'disconnected' | 'gap' | 'overflow';
 	readonly message: string;
 }> {}
 
@@ -343,6 +343,7 @@ export class WatchQueryClosed extends Data.TaggedError('WatchQueryClosed')<{
 		| 'session-closed'
 		| 'identity-changed'
 		| 'authentication'
+		| 'source-gap'
 		| 'source-overflow';
 	readonly message: string;
 }> {}
