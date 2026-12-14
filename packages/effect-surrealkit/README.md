@@ -3266,11 +3266,23 @@ const wrote = client.bulk(insertPeople, { people }, { over: 'people', chunk: 250
 
 By default, embedded and WebSocket sessions begin one interactive
 transaction, send each chunk, then commit. An HTTP session sends one
-atomic batch containing **every chunk**, so the request size is unbounded
-by `chunk`. A stream is collected before sending that batch. The client
+atomic batch containing **every chunk**. The `chunk` option limits rows in
+each part, so it cannot bound the size of the combined HTTP request. A
+stream is collected before sending that batch. The client
 peeks one chunk so empty input sends nothing. If begin is unsupported it
 reuses that chunk and runs the hooks only on the fallback. Inside an
 existing transaction, `tx.bulk` uses its handle.
+
+The operation captures its options before it pulls input. Each run
+records the initial size of an array, set or map. The client
+reads values lazily and checks that size before pulling the next chunk.
+A size change, early end or excess row stops the operation. A non-atomic
+write reports the acknowledged prefix and counts the unsubmitted part
+of the initial size as unsent. An unexpected extra row is never submitted.
+Keep the source and its values stable until the operation ends.
+`beforeChunk` receives a separate array with the original row objects.
+Changing the array cannot add rows to a request. Objects are shared,
+so changing a row can still change its contents.
 
 With `atomic: false`, the client sends each chunk in one request and waits
 for its acknowledgement before pulling the next chunk. A chunk containing
@@ -3283,6 +3295,18 @@ counts for preceding chunks. A single-statement chunk with a lost response
 can have written, as can a chunk whose acknowledged result fails decoding.
 An unacknowledged atomic commit raises `TransactionOutcomeUnknown`, including
 when that commit covered one multi-statement chunk. Read back before replaying.
+
+For a non-atomic root write, use `onOutcome` for the final disjoint
+row counts on success, failure or interruption after preflight. `rowsCommitted` counts
+acknowledged input rows, including a chunk whose response failed decoding.
+`rowsFailed` counts confirmed refusals, `rowsUncertain` counts a chunk
+whose delivery could not be established, and `rowsUnsent` includes any
+chunk refused before dispatch. An interrupted or failed unsized
+producer has an unknown tail, reported as `undefined`. Read back uncertain
+writes before deciding how to continue. `BulkWriteError.outcome` carries
+the same counts when that error is returned. Its original top-level counts
+still refer to earlier chunks. The callback runs as a finalizer, so keep
+it short and do not fail it.
 
 `beforeChunk` sees the original rows and can stop the operation with its
 own error. `onProgress` runs after acknowledgement, with a total for

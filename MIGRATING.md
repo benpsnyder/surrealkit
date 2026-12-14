@@ -681,6 +681,28 @@ the command stops before connecting. Run one command per intended database.
 `test` creates separate databases per suite. It now refuses explicit `--target`
 and `--all` instead of silently ignoring them. Use an isolated test host.
 
+### 28. Bulk writes and lazy producers (1.0.0-rc.10)
+
+On rc.9, a generator could change `atomic` on the caller's options
+during the first pull. A batch prepared as atomic could then commit its
+first chunk and fail on a later chunk. Check stored rows before retrying
+a failed batch that used mutable options. Keep options stable on older
+clients. The new client captures the transaction mode and hooks before
+the first pull. A transaction-scoped call always uses its existing handle.
+
+Keep arrays, sets and maps stable until execution ends. A size mismatch
+or an iterator that produces a different number of rows now stops the
+write. Each `beforeChunk` hook gets a separate array containing the same
+row objects. Values are read lazily. A change to the array in the hook
+cannot extend the batch.
+
+For independent commits, pass `atomic: false` and `onOutcome` on the
+root client. Use the final counts for acknowledged, rejected, uncertain
+and unsent rows. An interrupted unsized source has an unknown remaining
+count. A decoding failure can follow a successful write. For a missing
+reply, check the database before replay. See the
+[client guide](packages/effect-surrealkit/README.md#bulk-writes).
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module

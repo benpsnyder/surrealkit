@@ -740,13 +740,19 @@ exports[`type diagnostics > insert-relation/wrong-endpoint 1`] = `
 
 exports[`type diagnostics > interactive-no-bulk-atomic 1`] = `
 [
-  "TS2353: Object literal may only specify known properties, and 'atomic' does not exist in type 'Omit<BulkOptions<"values", number, never, never>, "retry" | "atomic">'.",
+  "TS2353: Object literal may only specify known properties, and 'atomic' does not exist in type 'Omit<BulkOptions<"values", number, never, never>, "retry" | "atomic" | "onOutcome">'.",
+]
+`;
+
+exports[`type diagnostics > interactive-no-bulk-outcome 1`] = `
+[
+  "TS2353: Object literal may only specify known properties, and 'onOutcome' does not exist in type 'Omit<BulkOptions<"values", number, never, never>, "retry" | "atomic" | "onOutcome">'.",
 ]
 `;
 
 exports[`type diagnostics > interactive-no-bulk-retry 1`] = `
 [
-  "TS2353: Object literal may only specify known properties, and 'retry' does not exist in type 'Omit<BulkOptions<"values", number, never, never>, "retry" | "atomic">'.",
+  "TS2353: Object literal may only specify known properties, and 'retry' does not exist in type 'Omit<BulkOptions<"values", number, never, never>, "retry" | "atomic" | "onOutcome">'.",
 ]
 `;
 

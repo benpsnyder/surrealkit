@@ -750,6 +750,8 @@ export const sdkTransport = (source: Runner | EffectRunner): Transport => {
 export const sending = <A, E extends { readonly _tag: string }>(
 	send: Effect.Effect<A, E>,
 	options: RunOptions | undefined,
+	eligible: (error: E) => boolean = (error) =>
+		error._tag === 'StatementConflict',
 ): Effect.Effect<A, E> =>
 	options?.retry === undefined
 		? send
@@ -759,6 +761,6 @@ export const sending = <A, E extends { readonly _tag: string }>(
 						unknown,
 						E
 					>,
-					while: (error: E) => error._tag === 'StatementConflict',
+					while: eligible,
 				}),
 			);

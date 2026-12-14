@@ -6,6 +6,7 @@
 export type { StoreManifest } from '../internal/store-pin.js';
 export type {
 	BulkOptions,
+	BulkOutcome,
 	BulkProgress,
 	BulkSummary,
 	ListBindingsOf,

@@ -288,6 +288,22 @@ describe.skipIf(!engineConfigured)('bulk writes on a disposable engine', () => {
 		).toEqual([[1, 2, 3, 4]]);
 	});
 
+	it('keeps an atomic write together if the producer changes the original options', async () => {
+		await reset();
+		const client = makeClient(engine.db);
+		const options = { over: 'rows' as const, chunk: 1, atomic: true };
+		function* produce() {
+			options.atomic = false;
+			yield { id: rowId('first'), n: 1 };
+			yield { id: rowId('refused'), n: -1 };
+		}
+		const error = await failed(
+			client.bulk(write, { rows: produce() }, options),
+		);
+		expect(await counts()).toEqual([0]);
+		expect(error).not.toBeInstanceOf(BulkWriteError);
+	});
+
 	it('sends exactly 10 non-atomic requests, 12 interactive or 1 HTTP atomic for 5,000 rows', async () => {
 		const rows = Array.from({ length: 5_000 }, (_, n) => ({
 			id: rowId(n),

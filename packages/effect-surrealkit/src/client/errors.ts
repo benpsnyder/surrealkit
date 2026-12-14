@@ -325,6 +325,8 @@ export class BulkWriteError<
 	readonly chunk: number;
 	readonly chunksCommitted: number;
 	readonly rowsCommitted: number;
+	/** Final counts, including the current chunk if acknowledged but undecodable. */
+	readonly outcome?: import('./bulk.js').BulkOutcome;
 	readonly cause: StatementError<Throws, Unique>;
 }> {}
 
