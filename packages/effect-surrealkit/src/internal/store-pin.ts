@@ -5,7 +5,11 @@ import type { SchemaDocument } from '../emitter/document.js';
 export interface StoreManifest {
 	readonly store: string;
 	readonly semanticDigest: string;
-	readonly profile: { readonly int: string; readonly datetime: string };
+	readonly profile: {
+		readonly int: string;
+		readonly datetime: string;
+		readonly fieldsDigest?: string;
+	};
 	readonly peers: { readonly effect: string; readonly surrealdb: string };
 	readonly emitter: { readonly name: string; readonly version: string };
 	readonly source: { readonly engine: string; readonly adapter: string };

@@ -10,7 +10,7 @@
 import { Data, Effect } from 'effect';
 
 import { storePin } from '../internal/store-pin.js';
-import { semanticDigest } from './canonical.js';
+import { canonicalJson, semanticDigest } from './canonical.js';
 import {
 	compare,
 	IdRegistry,
@@ -437,7 +437,18 @@ const printFunction = (
 	].join('\n');
 };
 
-function contractOf(document: SchemaDocument, options: EmitterOptions) {
+function contractOf(
+	document: SchemaDocument,
+	options: EmitterOptions,
+	sha256: ((text: string) => string) | undefined,
+) {
+	// Field-specific codecs and presence rules can differ even when the
+	// database schema and the package-wide profile agree.
+	const fields = options.fields;
+	const fieldsDigest =
+		options.layer && sha256 && fields && Object.keys(fields).length
+			? `sha256:${sha256(canonicalJson(fields))}`
+			: undefined;
 	return {
 		store: options.store,
 		semanticDigest: document.semanticDigest,
@@ -450,6 +461,7 @@ function contractOf(document: SchemaDocument, options: EmitterOptions) {
 		profile: {
 			int: options.int ?? 'safe-number',
 			datetime: options.datetime ?? 'sdk',
+			...(fieldsDigest === undefined ? {} : { fieldsDigest }),
 		},
 	};
 }
@@ -458,11 +470,11 @@ function contractOf(document: SchemaDocument, options: EmitterOptions) {
  * that produced the descriptors and manifest. */
 function printLayer(
 	document: SchemaDocument,
-	options: EmitterOptions,
+	contract: ReturnType<typeof contractOf>,
 	ext: string,
 	sha256: (s: string) => string,
 ): string {
-	const pin = `sha256:${sha256(storePin(contractOf(document, options), document))}`;
+	const pin = `sha256:${sha256(storePin(contract, document))}`;
 	return assemble(
 		[
 			'import { Context, type Effect, Layer } from "effect";',
@@ -473,7 +485,7 @@ function printLayer(
 		].join('\n'),
 		[
 			'/** A store checked against this session and an independent introspection document. */',
-			`export class StoreService extends Context.Service<StoreService, Store>()(${json(`effect-surrealkit/store/${options.store}/${pin}`)}) {}`,
+			`export class StoreService extends Context.Service<StoreService, Store>()(${json(`effect-surrealkit/store/${contract.store}/${pin}`)}) {}`,
 			'',
 			'/** Supply a fresh SurrealKit typegen document for this namespace and database. */',
 			'export const check = <E, R>(observed: Effect.Effect<unknown, E, R>) =>',
@@ -488,10 +500,12 @@ function printLayer(
 
 const printManifest = (
 	document: SchemaDocument,
-	options: EmitterOptions,
+	contract: ReturnType<typeof contractOf>,
 ): string => {
 	const { generator, source } = document.provenance;
-	const contract = contractOf(document, options);
+	const fields = contract.profile.fieldsDigest;
+	const suffix =
+		fields === undefined ? '' : `, fieldsDigest: ${json(fields)}`;
 	const sourceLines =
 		source.kind === 'compile'
 			? [
@@ -505,7 +519,7 @@ const printManifest = (
 		`\tstore: ${json(contract.store)},`,
 		`\tsemanticDigest: ${json(contract.semanticDigest)},`,
 		`\temitter: { name: "effect-surrealkit", version: ${json(contract.emitter.version)} },`,
-		`\tprofile: { int: ${json(contract.profile.int)}, datetime: ${json(contract.profile.datetime)} },`,
+		`\tprofile: { int: ${json(contract.profile.int)}, datetime: ${json(contract.profile.datetime)}${suffix} },`,
 		`\tpeers: { effect: ${json(contract.peers.effect)}, surrealdb: ${json(contract.peers.surrealdb)} },`,
 		'\tsource: {',
 		...sourceLines,
@@ -743,7 +757,8 @@ export const emit = (
 		content: assemble(imports(idsBody, new Set(), false, ext), idsBody),
 	});
 
-	const manifestBody = printManifest(document, options);
+	const contract = contractOf(document, options, hooks.sha256);
+	const manifestBody = printManifest(document, contract);
 	files.push({
 		path: 'manifest.ts',
 		content: assemble('', manifestBody),
@@ -763,7 +778,7 @@ export const emit = (
 			);
 		files.push({
 			path: '_layer.ts',
-			content: printLayer(document, options, ext, digest),
+			content: printLayer(document, contract, ext, digest),
 		});
 	}
 	const barrel = [

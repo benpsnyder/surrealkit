@@ -6,7 +6,7 @@ import { Database, Namespace, Surreal } from 'surrealdb';
 import { layer, TestTransport } from 'surrealdb/testing';
 import { expect, it } from 'vitest';
 import { checkStore, SurrealClient } from '../src/client/index.js';
-import { keyAlias } from '../src/emitter/document.js';
+import { keyAlias, Table } from '../src/emitter/document.js';
 import {
 	decodeDocument,
 	generate,
@@ -14,7 +14,7 @@ import {
 } from '../src/emitter/index.js';
 import { storePin } from '../src/internal/store-pin.js';
 import { create, createInput, insert, param } from '../src/statement/index.js';
-import { startEngine } from './engine.js';
+import { type Db, startEngine } from './engine.js';
 import {
 	manifest,
 	PairContent,
@@ -59,6 +59,15 @@ it('emits the optional checked module deterministically from the same document',
 	expect(
 		customized.files.find((file) => file.path === 'pair.ts')?.content,
 	).toContain('serial: SurrealSchema.Int64,');
+	// A different typed record key must never resolve to the same StoreService.
+	for (const name of ['manifest.ts', '_layer.ts']) {
+		const original = files.find((file) => file.path === name)?.content;
+		const alternate = customized.files.find(
+			(file) => file.path === name,
+		)?.content;
+		expect(alternate).toBeDefined();
+		expect(alternate).not.toEqual(original);
+	}
 	expect(
 		Effect.runSync(generate(document, { store: 'checked' })).files.some(
 			(file) => file.path === '_layer.ts',
@@ -295,6 +304,128 @@ it('distinguishes absent or malformed evidence, scope, stale content and incompa
 	}
 });
 
+async function checkEvent(db: Db, namespace: string) {
+	const events = Schema.decodeUnknownSync(Table.fields.events)(
+		JSON.parse(read('events.json')),
+	);
+	const declared = {
+		...document,
+		provenance: {
+			...document.provenance,
+			source: { kind: 'introspect', namespace, database: namespace },
+		},
+		tables: document.tables.map((table) =>
+			table.name === 'ticket' ? { ...table, events } : table,
+		),
+	} as const;
+	const snapshot = {
+		...declared,
+		semanticDigest: semanticDigest(declared, sha256),
+	};
+	const contract = { ...manifest, semanticDigest: snapshot.semanticDigest };
+	const check = checkStore(
+		store,
+		contract,
+		`sha256:${sha256(storePin(contract, snapshot))}`,
+		Effect.succeed(snapshot),
+	);
+	const write = (settings = 'ASYNC RETRY 3 MAXDEPTH 2', comment = 'audit') =>
+		db.query(
+			`DEFINE EVENT OVERWRITE review ON ticket ${settings} WHEN false THEN (RETURN true) COMMENT '${comment}';`,
+		);
+	await write();
+	try {
+		expect(await db.runEffect(check)).toBe(store);
+		for (const change of [
+			() => write('ASYNC RETRY 2 MAXDEPTH 2'),
+			() => write('ASYNC RETRY 3 MAXDEPTH 1'),
+			() => write(''),
+			() => write(undefined, 'changed'),
+		]) {
+			await change();
+			expect(await db.runEffect(Effect.flip(check))).toMatchObject({
+				_tag: 'StoreSchemaChanged',
+				reason: 'catalog',
+			});
+			await write();
+			expect(await db.runEffect(check)).toBe(store);
+		}
+	} finally {
+		await db.query('REMOVE EVENT review ON ticket;');
+	}
+}
+
+// A captured observation is independent of subsequent live changes. The
+// argument order, optionality, return type and permissions can change while
+// the function's name and entire block remain the same.
+async function checkFunction(db: Db, namespace: string) {
+	const declared = {
+		...document,
+		provenance: {
+			...document.provenance,
+			source: { kind: 'introspect', namespace, database: namespace },
+		},
+		functions: [
+			{
+				name: 'fn::counter',
+				args: [
+					{
+						name: 'x',
+						kind: { kind: 'int' },
+						optional: false,
+						omittable: false,
+					},
+					{
+						name: 'y',
+						kind: { kind: 'int' },
+						optional: false,
+						omittable: false,
+					},
+					{
+						name: 'z',
+						kind: { kind: 'int' },
+						optional: true,
+						omittable: true,
+					},
+				],
+				returns: { kind: 'option', item: { kind: 'int' } },
+				block: '{ RETURN $x }',
+				permissions: true,
+			},
+		],
+	} as const;
+	const snapshot = {
+		...declared,
+		semanticDigest: semanticDigest(declared, sha256),
+	};
+	const contract = { ...manifest, semanticDigest: snapshot.semanticDigest };
+	const pin = `sha256:${sha256(storePin(contract, snapshot))}`;
+	const check = checkStore(store, contract, pin, Effect.succeed(snapshot));
+	const args = '$x: int, $y: int, $z: option<int>';
+	const returned = 'option<int>';
+	const define = (params = args, kind = returned, grants = 'FULL') =>
+		db.query(
+			`DEFINE FUNCTION OVERWRITE fn::counter(${params}) -> ${kind} { RETURN $x } PERMISSIONS ${grants};`,
+		);
+	await define();
+	expect(await db.runEffect(check)).toBe(store);
+	for (const change of [
+		() => define('$x: string, $y: int, $z: option<int>'),
+		() => define('$y: int, $x: int, $z: option<int>'),
+		() => define('$x: int, $y: int, $z: int'),
+		() => define(args, 'int'),
+		() => define(args, returned, 'NONE'),
+	]) {
+		await change();
+		expect(await db.runEffect(Effect.flip(check))).toMatchObject({
+			_tag: 'StoreSchemaChanged',
+			reason: 'catalog',
+		});
+		await define();
+		expect(await db.runEffect(check)).toBe(store);
+	}
+}
+
 it('uses the supplied session and the Kit client Layer, with only INFO calls and no DDL', async () => {
 	const engine = await startEngine();
 	try {
@@ -330,6 +461,27 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 			});
 			return;
 		}
+		const ignored = {
+			...scope,
+			diagnostics: [
+				{
+					severity: 'warning',
+					code: 'field-id-clauses-ignored',
+					source: 'id',
+					table: 'ticket',
+					field: ['id'],
+					reason: 'Only the key kind is represented in v2.',
+				},
+			],
+		};
+		expect(
+			await db.runEffect(
+				Effect.flip(storeLayer.check(Effect.succeed(ignored))),
+			),
+		).toMatchObject({
+			_tag: 'StoreMetadataUnavailable',
+			reason: 'catalog',
+		});
 		const before = await db.query(
 			'INFO FOR DB; INFO FOR TABLE ticket; INFO FOR TABLE pair;',
 		);
@@ -392,6 +544,14 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 		for (const [change, restore] of [
 			['DEFINE TABLE extra SCHEMAFULL', 'REMOVE TABLE extra'],
 			[
+				'DEFINE FIELD OVERWRITE id ON ticket TYPE string PERMISSIONS FOR select NONE',
+				'DEFINE FIELD OVERWRITE id ON ticket TYPE string',
+			],
+			[
+				"DEFINE FIELD OVERWRITE id ON ticket TYPE string DEFAULT 'fallback'",
+				'DEFINE FIELD OVERWRITE id ON ticket TYPE string',
+			],
+			[
 				'DEFINE FIELD extra ON ticket TYPE option<string>',
 				'REMOVE FIELD extra ON ticket',
 			],
@@ -402,6 +562,10 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 			[
 				'DEFINE FIELD OVERWRITE id ON pair TYPE [string, string]',
 				'DEFINE FIELD OVERWRITE id ON pair TYPE [string, int]',
+			],
+			[
+				"DEFINE INDEX OVERWRITE by_other ON ticket FIELDS other UNIQUE COMMENT 'changed'",
+				'DEFINE INDEX OVERWRITE by_other ON ticket FIELDS other UNIQUE',
 			],
 			[
 				'REMOVE INDEX by_other ON ticket',
@@ -416,6 +580,8 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 			await db.query(restore);
 			expect(await db.runEffect(program)).toBe(store);
 		}
+		await checkEvent(db, namespace);
+		await checkFunction(db, namespace);
 	} finally {
 		await engine.stop();
 	}
