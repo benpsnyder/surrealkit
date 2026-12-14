@@ -9,7 +9,14 @@ import {
 	Stream,
 } from 'effect';
 
-import { deliveryOf, isSurrealError } from 'surrealdb';
+import {
+	BoundQuery,
+	type Capability,
+	deliveryOf,
+	HttpQueryBudget,
+	isSurrealError,
+	type Surreal,
+} from 'surrealdb';
 import type { ElementOf } from '../statement/expr.js';
 import type {
 	AnyStatement,
@@ -191,8 +198,15 @@ export interface BulkSummary<A> {
 	readonly results: ReadonlyArray<A>;
 }
 
+export interface HttpBulkLimits {
+	/** Inclusive ceiling on the complete encoded HTTP query RPC body. */
+	readonly maxRequestBytes: number;
+	/** Required for unsized atomic input. */
+	readonly maxAtomicRows?: number;
+}
 type RootSender = {
 	readonly transport: Pick<Transport, 'begin' | 'collect'>;
+	readonly limits?: HttpBulkLimits;
 };
 type ScopedSender = {
 	readonly transaction: Pick<TransactionHandle, 'send'>;
@@ -213,6 +227,7 @@ interface Job<Row, E, R> {
 	readonly statement: AnyStatement;
 	readonly input: Readonly<Record<string, unknown>>;
 	readonly accounting: Accounting | undefined;
+	readonly cap: number | undefined;
 	readonly options: BulkOptions<string, Row, E, R>;
 	readonly total: number | undefined;
 }
@@ -238,13 +253,13 @@ type SizeError = StatementScopeError | BulkWriteError<string, string>;
 const iterableChunks = <Row, E, R>(
 	source: Iterable<Row>,
 	size: number,
-	{ total, statement, accounting }: Job<Row, E, R>,
+	{ total, cap, statement, accounting }: Job<Row, E, R>,
 ): Effect.Effect<Next<Row, SizeError>, never, Scope.Scope> =>
 	Effect.gen(function* () {
 		let done = false;
 		// A reported size is checked as we go. Read at most the first
 		// excess element even if a sized collection has an infinite iterator.
-		let left = total ?? Number.POSITIVE_INFINITY;
+		let left = total ?? cap ?? Number.POSITIVE_INFINITY;
 		const mismatch = () => {
 			const cause = limitError(
 				statement.name,
@@ -404,7 +419,9 @@ const submit = <Row, E, R>(
 				}),
 			);
 			let observed: StatementConflict | undefined;
+			let dispatched = false;
 			const sendFailure = (cause: unknown) => {
+				dispatched = !unsent(cause);
 				job.accounting?.reject(cause);
 				const error = failureOf(statement, atomic, cause);
 				if (error instanceof StatementConflict && error !== cause) {
@@ -434,6 +451,7 @@ const submit = <Row, E, R>(
 					recorder.wait(
 						Effect.tryPromise({
 							try: (signal) => {
+								dispatched = true;
 								observed = undefined;
 								job.accounting?.start(chunks[0]?.length ?? 0);
 								return sender.transport.collect(
@@ -443,6 +461,9 @@ const submit = <Row, E, R>(
 							},
 							catch: sendFailure,
 						}),
+						sender.limits === undefined
+							? undefined
+							: () => dispatched,
 					),
 					options,
 					(error) => error === observed,
@@ -551,11 +572,20 @@ const batched = <Row, E, R>(
 	Effect.gen(function* () {
 		const { options, total } = job;
 		const chunks: Array<Rows<Row>> = [];
+		let collected = 0;
 		for (
 			let chunk: Rows<Row> | undefined = first;
 			chunk !== undefined;
 			chunk = yield* next
 		) {
+			collected += chunk.length;
+			if (job.cap !== undefined && collected > job.cap)
+				return yield* Effect.fail(
+					limitError(
+						job.statement.name,
+						'atomic input exceeds maxAtomicRows',
+					),
+				);
 			yield* options.beforeChunk?.({
 				index: chunks.length,
 				rows: chunk.slice(),
@@ -603,6 +633,8 @@ const fromOneShot = <Row, E>(
 
 const limitError = (statement: string, message: string) =>
 	new StatementScopeError({ statement, message });
+const validLimit = (value: number | undefined) =>
+	value === undefined || (Number.isSafeInteger(value) && value > 0);
 export function makeBulk(sender: ScopedSender): TransactionClient['bulk'];
 export function makeBulk(sender: RootSender): Client['bulk'];
 export function makeBulk(sender: BulkSender): Client['bulk'];
@@ -641,9 +673,14 @@ export function makeBulk(sender: BulkSender): Client['bulk'] {
 		}
 		return Effect.suspend(() => {
 			const source = input[options.over];
+			const rootAtomic =
+				!('transaction' in sender) && options.atomic !== false;
 			const partial =
 				!('transaction' in sender) && options.atomic === false;
 			const total = totalOf(source);
+			const limits = 'transaction' in sender ? undefined : sender.limits;
+			const limit = limits?.maxAtomicRows;
+			const bytes = limits?.maxRequestBytes;
 			const invalid = (message: string) =>
 				Effect.fail(limitError(statement.name, message));
 			if (
@@ -653,15 +690,39 @@ export function makeBulk(sender: BulkSender): Client['bulk'] {
 				return invalid(
 					'bulk input size must be a nonnegative safe integer',
 				);
+			if (!validLimit(bytes) || !validLimit(limit))
+				return invalid('bulk limits must be positive safe integers');
 			if (options.onOutcome && !partial)
 				return invalid('onOutcome requires a non-atomic root write');
+			if (limit !== undefined && (!rootAtomic || bytes === undefined))
+				return invalid(
+					'maxAtomicRows requires byte-bounded root atomic HTTP',
+				);
+			if (limits && bytes === undefined)
+				return invalid('maxRequestBytes is required');
+			if ('maxRequestBytes' in settings || 'maxAtomicRows' in settings)
+				return invalid('Use httpBulk for encoded limits');
+			if (bytes !== undefined) {
+				if (rootAtomic && total === undefined && limit === undefined)
+					return invalid(
+						'maxAtomicRows is required for an unsized atomic input',
+					);
+				if (limit !== undefined && total !== undefined && total > limit)
+					return invalid('atomic input exceeds maxAtomicRows');
+			}
 			const accounting = partial ? new Accounting() : undefined;
+			// Bound even a sized input that grows while callbacks run.
+			const cap =
+				rootAtomic && bytes !== undefined
+					? (limit ?? total)
+					: undefined;
 			const write = Effect.scoped(
 				Effect.gen(function* () {
 					const job = {
 						statement,
 						input,
 						options,
+						cap,
 						total,
 						accounting,
 					};
@@ -669,7 +730,12 @@ export function makeBulk(sender: BulkSender): Client['bulk'] {
 						source,
 					)
 						? yield* streamChunks(
-								source as Stream.Stream<Row, E, C>,
+								(cap === undefined
+									? source
+									: Stream.take(
+											source,
+											cap + 1,
+										)) as Stream.Stream<Row, E, C>,
 								size,
 							)
 						: yield* iterableChunks(source, size, job);
@@ -679,7 +745,10 @@ export function makeBulk(sender: BulkSender): Client['bulk'] {
 					if ('transaction' in sender || partial) {
 						return yield* sequential(sender, job, first, next);
 					}
-					if (sender.transport.begin === undefined) {
+					if (
+						bytes !== undefined ||
+						sender.transport.begin === undefined
+					) {
 						return yield* batched(sender, job, first, next);
 					}
 					type InputFailure = SourceFailure<E | SizeError>;
@@ -774,3 +843,51 @@ export function makeBulk(sender: BulkSender): Client['bulk'] {
 		>;
 	};
 }
+
+/** An opt-in HTTP bulk operation. The ordinary Client and transaction
+ * methods do not acquire any new service requirements. */
+export const httpBulk = <
+	P extends Params,
+	R extends Codec,
+	T extends string,
+	K extends ListBindingsOf<P>,
+	E = never,
+	C = never,
+	U extends string = never,
+>(
+	statement: Statement<P, R, T, U>,
+	input: BulkInput<P, K, E, C>,
+	options: BulkOptions<K, ElementOf<P[K]['Type']>, E, C> & HttpBulkLimits,
+) => {
+	const { maxRequestBytes, maxAtomicRows } = options;
+	const ordinary = captureOptions(options);
+	return Effect.flatMap(
+		Effect.context<Surreal | Capability.Endpoints | HttpQueryBudget>(),
+		(context) => {
+			const limits = {
+				maxRequestBytes,
+				...(maxAtomicRows === undefined ? {} : { maxAtomicRows }),
+			};
+			const collect: Transport['collect'] = (request, signal) =>
+				Effect.runPromiseWith(context)(
+					HttpQueryBudget.send({
+						statement: new BoundQuery(request.sql, {
+							...request.bindings,
+						}),
+						mode: request.mode,
+						maxBytes: maxRequestBytes,
+					}),
+					{ signal },
+				);
+			return makeBulk({ transport: { collect }, limits })<
+				P,
+				R,
+				T,
+				K,
+				E,
+				C,
+				U
+			>(statement, input, ordinary);
+		},
+	);
+};

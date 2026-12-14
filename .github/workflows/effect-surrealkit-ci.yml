@@ -84,7 +84,7 @@ jobs:
               run: npm run build
 
             - name: Compare generator output and cost with rc.8
-              if: matrix.node == '24' && (github.head_ref == 'feat/rc.9' || github.ref == 'refs/heads/v1-effect')
+              if: matrix.node == '24' && (startsWith(github.head_ref, 'feat/rc.') || github.ref == 'refs/heads/v1-effect')
               run: |
                   curl --fail --silent --show-error --retry 3 \
                       https://raw.githubusercontent.com/benpsnyder/surrealkit/3a7d30d5546b33216fe5479bf2c2b0dd16440797/dist/cli.js \

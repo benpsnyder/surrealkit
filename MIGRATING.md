@@ -9,7 +9,8 @@ on an existing project re-applies nothing and prunes nothing.
 
 Seven things do need attention, 1.0.0-beta.6 adds five more (8 to 12), and
 1.0.0-beta.7 two more (13 and 14), 1.0.0-beta.8 five more (15 to 19),
-1.0.0-rc.1 three more (20 to 22), 1.0.0-rc.7 two more (23 and 24), 1.0.0-rc.8 another (25), 1.0.0-rc.9 another (26), and 1.0.0-rc.10 another (27). 1.0.0-rc.1 needs SurrealDB 4.0 (20); stay on
+1.0.0-rc.1 three more (20 to 22), 1.0.0-rc.7 two more (23 and 24), 1.0.0-rc.8 another (25), 1.0.0-rc.9 another (26), and 1.0.0-rc.10 three more (27 to 29).
+1.0.0-rc.1 needs SurrealDB 4.0 (20). Stay on
 1.0.0-beta.8 while your servers run 3.x.
 Upgrading from 0.7.0 or any 1.0 beta carries existing state forward; CI checks
 that against every published release, written on SurrealDB 3.3 and carried on
@@ -683,6 +684,16 @@ and `--all` instead of silently ignoring them. Use an isolated test host.
 
 ### 28. Bulk writes and lazy producers (1.0.0-rc.10)
 
+Upgrade to SDK 3.0.0-alpha.11 before installing `effect-surrealkit` rc.10.
+Regenerate the modules, manifest and checked layer together. Keep the
+previous generated files and lockfile together for a return to rc.9.
+
+To limit the encoded HTTP query body, create the connection with
+`HttpQueryBudget.layer` and use `httpBulk` with `maxRequestBytes`.
+An oversized atomic request fails before dispatch. Reduce the input or
+raise the limit explicitly. The client never splits an atomic write
+to meet the limit. Headers and response bodies are outside this budget.
+
 On rc.9, a generator could change `atomic` on the caller's options
 during the first pull. A batch prepared as atomic could then commit its
 first chunk and fail on a later chunk. Check stored rows before retrying
@@ -700,7 +711,10 @@ For independent commits, pass `atomic: false` and `onOutcome` on the
 root client. Use the final counts for acknowledged, rejected, uncertain
 and unsent rows. An interrupted unsized source has an unknown remaining
 count. A decoding failure can follow a successful write. For a missing
-reply, check the database before replay. See the
+reply, check the database before replay. A timeout before dispatch now
+reports `StatementRequestError` with `delivery: 'never-sent'`. An atomic
+request or commit that timed out after dispatch still reports
+`TransactionOutcomeUnknown`. See the
 [client guide](packages/effect-surrealkit/README.md#bulk-writes).
 
 ### 29. MCP commands and offline schema inspection (1.0.0-rc.10)

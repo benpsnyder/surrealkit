@@ -11,6 +11,7 @@ export type {
 	BulkSummary,
 	ListBindingsOf,
 } from './bulk.js';
+export { type HttpBulkLimits, httpBulk } from './bulk.js';
 export {
 	type Bound,
 	type BoundStatements,
