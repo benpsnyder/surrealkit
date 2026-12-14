@@ -97,6 +97,7 @@ export {
 	type FunctionDescriptor,
 	type FunctionResult,
 	fn,
+	type IdAlias,
 	type IndexDescriptor,
 	type IndexType,
 	type Narrowing,

@@ -108,6 +108,15 @@ export interface FieldPermissions {
 	readonly fields?: { readonly [key: string]: FieldPermissions };
 }
 
+/** A field whose defining expression mirrors the record key or one tuple item. */
+export type IdAlias =
+	| { readonly kind: 'key' }
+	| {
+			readonly kind: 'component';
+			readonly position: number;
+			readonly name?: string;
+	  };
+
 export interface TableDescriptor {
 	readonly name: string;
 	readonly type: 'normal' | 'any' | 'relation';
@@ -122,6 +131,8 @@ export interface TableDescriptor {
 	 * and `excluded` in `create`, `merge` and `content`.
 	 */
 	readonly idParts?: ReadonlyArray<string>;
+	/** Read-only mirrors by field name. Absent when none is proven. */
+	readonly idAliases?: Readonly<Record<string, IdAlias>>;
 	readonly select: RowSchema;
 	/**
 	 * The stored row as a session reads it when field permissions may hide

@@ -88,6 +88,7 @@ file (`--config emit.json`):
 | `acknowledge` | `{ "<error code>": "<reason>" }`: error diagnostics generation may proceed past |
 | `names` | PascalCase names for tables whose default names collide |
 | `patch` | Also emit `<Table>Patch` JSON Patch unions (not yet qualified against an engine) |
+| `layer` | Emit a checked store Layer in `_layer.ts`. Enable in JSON or with `--layer`. Defaults to false. |
 | `pipeable` | Emit nested unary field schemas such as `Schema.Array(item).pipe(Schema.optionalKey)`. Enable in JSON or with `--pipeable`. Defaults to false. |
 | `importExtension` | `".js"` (default) or `".ts"`: the extension of the generated modules' imports of each other (`--import-extension`) |
 
@@ -155,6 +156,39 @@ with no entries is typed `SurrealSchema.NoEntries`, a named empty type, so
 the module does not write `{}` where lint rules report it. `Store` is not
 re-exported from `index.ts`, where a table named `store` owns that name.
 
+### Checking a deployed store
+
+Run `effect-surrealkit --input schema.json --store app --out generated --layer` on
+the reviewed document. This adds a `storeLayer` export. The ordinary generator
+and TypeScript compiler remain offline. A running program supplies an independent
+v2 observation of the selected namespace and database, obtained with
+`surrealkit typegen --no-generated-at` on a supported server.
+
+```ts
+import { Effect } from 'effect';
+import { storeLayer } from './generated/index.js';
+
+const checkedClient = storeLayer.layer(Effect.succeed(observedDocument));
+const program = Effect.gen(function* () {
+  const store = yield* storeLayer.StoreService;
+  return store.tables.person;
+}).pipe(Effect.provide(checkedClient));
+```
+
+Provide the SDK's `Surreal` service to this program. The generated Layer uses
+that service for its checks and the Kit client. It opens no connection and
+writes no definitions. Use `storeLayer.check(observation)` to check only the
+registry. Pass a fresh, trusted observation for this deployment. A compile
+document or a saved manifest alone cannot attest to the running database.
+
+`StoreSchemaChanged` identifies a different engine, scope, digest, generated
+contract or live catalog. `StoreMetadataUnavailable` identifies evidence the
+session could not establish, including unreadable metadata. Both stop Layer
+construction. The checks compare the full table and function set, including
+live field declarations, key shapes, events and indexes. Use an independently
+reviewed snapshot for the same engine patch. A later migration requires a new
+check. The current CLI requires 4.0 or later for introspection.
+
 Each table gets one schema per operation, derived from the field-presence
 matrix of the contract (section 7):
 
@@ -182,6 +216,18 @@ expression), with those of its declared children under `fields`.
 endpoints are excluded, and NONE is only accepted where the matrix allows it.
 Every cell of the matrix is checked against a disposable engine in
 `test/presence.test.ts`.
+
+A Create input omits an explicit `undefined` at an optional key, including
+nested optional object fields. A required nullable field still requires a
+value, such as `null`. A Merge retains explicit NONE where the field is
+removable or resettable. Content keeps its own replacement contract.
+
+A descriptor's optional `idAliases` names fields that mirror the record key
+through a verified `record::id(id)` expression. A whole key has
+`{ kind: "key" }`. A statically selected tuple component has
+`{ kind: "component", position: 0 }` for the first item, with a name when
+declared. Read the mirror from the row. Supply the actual record key on a
+write. Generated write schemas reject aliases even when set to undefined.
 
 **A record id that names its parts.** SurrealDB 4.0 lets a table name the
 parts of a tuple key, `DEFINE FIELD id ON reading TYPE [city: string, at:
@@ -763,6 +809,23 @@ The tables a text reports (`tables`, `openTargets`) do not change: such a
 target is still open there. A local whose table comes from a parameter, a
 codec or a subquery is not read.
 
+### Checking CONTENT
+
+With a schema document the renderer checks literal object keys and scalar
+values for a single known CREATE, UPDATE or UPSERT target. It reports missing
+required fields, repeated keys, disjoint scalar kinds and writes to derived
+fields. A direct, unconditional free parameter assignment also contributes
+to the generated binding contract. An expression such as a function call
+may need a separate check. The renderer reports `unverifiedContent` and
+the author must still declare the result codec.
+
+Pass `params` on a named text to `schemaProblems` to check the encoded types
+of the declared codecs, including a closed object supplied as a parameter.
+Set `requireVerifiedContent: true` in its third argument to return unresolved
+obligations as problems. Use a disposable engine to verify the application
+when inference stops. A text can pass the offline checks and still fail to
+parse on a server.
+
 ### What it does not check
 
 It lexes, it does not parse, so it does not know whether a text is valid
@@ -1334,6 +1397,38 @@ leaves out. Sets are not split.
 (`SELECT * OMIT ssn, notes`), and out of the row type; conditions and sort
 keys still read them. A projection names the fields it keeps instead, so
 the two do not combine. The conformance suite pins both clauses.
+
+### Selecting client inputs for a guarded write
+
+`createInput` projects a closed input codec from a generated table. Bind the
+client's fields once. Supply the rest from the transaction's checked locals.
+The normal `content` check still requires the complete record.
+
+```ts
+import { block, call, create, createInput, object, param, select } from 'effect-surrealkit/statement';
+
+const supplied = createInput(PaymentTable, 'amount');
+const charge = block()
+  .let('given', () => param('provided', supplied))
+  .let('wallet', () =>
+    select(WalletTable, param('wallet_id', WalletId)).forUpdate().only().build())
+  .throwIfNone('wallet', 'Missing wallet')
+  .throwIf($ => $.wallet.frozen, 'Frozen wallet')
+  .let('payment', $ =>
+    create(PaymentTable).content(object({
+      amount: $.given.amount,
+      wallet: $.wallet.id,
+      key: call(fn_payment_key, $.wallet.id, param('request', SurrealSchema.String)),
+    })).build())
+  .return($ => $.payment.id)
+  .build('charge');
+```
+
+Use this statement inside a transaction. A caller supplying `provided.key`
+fails before dispatch. A missing local key or an incompatible wallet fails
+type checking. Reuse the projection and the existing `object` builder across
+blocks. They retain the generated field codecs without another declaration
+of the writable shape.
 
 ### Blocks
 
@@ -3124,7 +3219,8 @@ executor also accepts protocol-v1 statements from another library. Each
 statement retains the argument list of its binder, the services required
 by its hooks and its own result and error types. The executor has no
 session selection or transaction controls. Both examples need
-`Capability.Transactions`, which an HTTP layer cannot supply.
+`Capability.Transactions`, which an HTTP layer cannot supply. A dynamic
+caller using the opener on HTTP gets `StatementUnsupported` before the body runs.
 
 Pass an original Effect transaction handle to `runOnTransaction`. For
 the Promise API, use the handle’s `tx.execute(debit, [{ from, amount }])`.

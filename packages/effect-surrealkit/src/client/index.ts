@@ -3,6 +3,7 @@
  * JavaScript SDK, as an Effect service.
  */
 
+export type { StoreManifest } from '../internal/store-pin.js';
 export type {
 	BulkOptions,
 	BulkProgress,
@@ -67,6 +68,11 @@ export {
 export { metrics } from './internal/trace.js';
 export type { LiveError, LiveEvent } from './live.js';
 export type { PipelineOptions, PipelineResults } from './pipeline.js';
+export {
+	checkStore,
+	StoreMetadataUnavailable,
+	StoreSchemaChanged,
+} from './store-layer.js';
 export { type RequestTiming, type StatementTiming, timed } from './timing.js';
 export {
 	type BoundLive,

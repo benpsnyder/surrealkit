@@ -16,7 +16,7 @@
  * `INSERT` that created it), `RETURN AFTER` NONE for a deleted one, and
  * `RETURN DIFF` each record's JSON Patch ({@link Diff}).
  */
-import { Schema, SchemaTransformation } from 'effect';
+import { Schema, SchemaAST, SchemaTransformation } from 'effect';
 import { escapeIdent } from 'surrealdb';
 
 import { ExactInput } from '../row.js';
@@ -148,7 +148,10 @@ export const createInput = <T extends Creatable, const K extends CreateKeys<T>>(
 		);
 	const selected = Object.fromEntries(
 		keys.map((key) => {
-			if (!Object.hasOwn(fields, key))
+			if (
+				!Object.hasOwn(fields, key) ||
+				(table.idAliases && Object.hasOwn(table.idAliases, key))
+			)
 				throw new RangeError(`Unknown create field on ${table.name}`);
 			return [key, fields[key]];
 		}),
@@ -526,15 +529,63 @@ const start = (
 	};
 };
 
+/** An alternative binding codec cannot re-introduce a derived record key. */
+function checkAliases(table: PureTable, data: Expr) {
+	const aliases = table.idAliases;
+	if (!aliases) return;
+	const visit = (ast: SchemaAST.AST): void => {
+		if (SchemaAST.isArrays(ast)) {
+			for (const row of [...ast.elements, ...ast.rest]) visit(row);
+		} else if (SchemaAST.isUnion(ast)) {
+			for (const choice of ast.types) visit(choice);
+		} else if (SchemaAST.isObjects(ast)) {
+			if (
+				ast.indexSignatures.length > 0 &&
+				Object.keys(aliases).some(
+					(key) =>
+						!ast.propertySignatures.some(
+							(field) =>
+								field.name === key &&
+								field.type._tag === 'Never',
+						),
+				)
+			)
+				throw new RangeError(
+					`An open write codec must exclude every record key alias of ${table.name}`,
+				);
+			for (const field of ast.propertySignatures) {
+				if (
+					Object.hasOwn(aliases, field.name) &&
+					field.type._tag !== 'Never'
+				)
+					throw new RangeError(
+						`Record key alias ${table.name}.${String(field.name)} cannot be supplied in a write`,
+					);
+			}
+		} else if (ast._tag !== 'Never') {
+			throw new RangeError(
+				`An opaque write codec cannot establish the record key aliases of ${table.name}`,
+			);
+		}
+	};
+	visit(SchemaAST.toEncoded(codecOf(data).ast));
+}
+
 const withData = (
 	state: State,
 	keyword: 'CONTENT' | 'MERGE' | undefined,
 	data: Expr,
-): State => ({
-	...reading(state, [data]),
-	data: keyword === undefined ? operand(data) : `${keyword} ${operand(data)}`,
-	params: mergeParams(state.params, paramsOf(data)),
-});
+): State => {
+	checkAliases(state.table, data);
+	return {
+		...reading(state, [data]),
+		data:
+			keyword === undefined
+				? operand(data)
+				: `${keyword} ${operand(data)}`,
+		params: mergeParams(state.params, paramsOf(data)),
+	};
+};
 
 const withWhere = (
 	state: State,
@@ -1366,7 +1417,11 @@ const inserting = <T extends PureTable, P extends Params, R extends Codec>(
 		const merge = state.table.merge;
 		const settable = merge === undefined ? undefined : fieldsOf(merge);
 		const values = assignments.map(([field, value]) => {
-			if (settable !== undefined && !Object.hasOwn(settable, field)) {
+			if (
+				(state.table.idAliases &&
+					Object.hasOwn(state.table.idAliases, field)) ||
+				(settable !== undefined && !Object.hasOwn(settable, field))
+			) {
 				throw new RangeError(
 					`\`${field}\` is not a field \`${state.table.name}\` accepts in ON DUPLICATE KEY UPDATE`,
 				);
