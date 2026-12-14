@@ -329,6 +329,13 @@ surrealkit sync --all                        # the full matrix
 surrealkit sync --all --keep-going           # don't stop at the first failure
 ```
 
+In rc.10, `setup`, `seed`, `status`, `apply` and online `typegen` use one
+database. Check the [target selection change](MIGRATING.md#27-verify-the-database-selected-by-each-command-100-rc10)
+before upgrading. An explicit target wins, followed by the primary target, a
+sole target, then the ambient connection. A selection of several databases
+is refused. `test` uses its own per-suite databases and does not accept
+`--target` or `--all`.
+
 ### Why modules matter
 
 Each module owns its own metadata, so **a module only ever prunes its own
@@ -796,6 +803,8 @@ Requires Vite 8. See the
 SurrealKit now separates schema authoring, dev sync, and shared/prod rollouts:
 
 ### Sync vs Rollouts
+
+Try [a first rollout on a populated database](examples/first-rollout/README.md) for a complete index addition, rollback and readback.
 
 - `surrealkit sync` is the fast desired-state reconciler for local, preview, and other disposable databases.
 - `surrealkit sync` applies changed schema files and automatically removes SurrealKit-managed objects that were deleted from `database/schema`.
@@ -1328,7 +1337,7 @@ error: template variable 'SCHEMA_PREFIX' is not defined
 
 ## Testing Framework
 
-[Testing Example](https://github.com/surrealdb/surrealkit/blob/main/examples/testing/README.md)
+[Test cases, fixtures, required fields and failure reports](examples/testing/README.md)
 
 ```sh
 surrealkit test

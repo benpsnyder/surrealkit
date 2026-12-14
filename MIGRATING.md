@@ -9,7 +9,7 @@ on an existing project re-applies nothing and prunes nothing.
 
 Seven things do need attention, 1.0.0-beta.6 adds five more (8 to 12), and
 1.0.0-beta.7 two more (13 and 14), 1.0.0-beta.8 five more (15 to 19),
-1.0.0-rc.1 three more (20 to 22), 1.0.0-rc.7 two more (23 and 24), 1.0.0-rc.8 another (25), and 1.0.0-rc.9 another (26). 1.0.0-rc.1 needs SurrealDB 4.0 (20); stay on
+1.0.0-rc.1 three more (20 to 22), 1.0.0-rc.7 two more (23 and 24), 1.0.0-rc.8 another (25), 1.0.0-rc.9 another (26), and 1.0.0-rc.10 another (27). 1.0.0-rc.1 needs SurrealDB 4.0 (20); stay on
 1.0.0-beta.8 while your servers run 3.x.
 Upgrading from 0.7.0 or any 1.0 beta carries existing state forward; CI checks
 that against every published release, written on SurrealDB 3.3 and carried on
@@ -665,6 +665,22 @@ channel so that the opener cancels. Its `StatementDecodeError` now has
 `committed: false` inside the transaction. A missing commit reply still
 requires independent readback. See [shared transactions](packages/effect-surrealkit/README.md#sharing-an-sdk-transaction).
 
+### 27. Verify the database selected by each command (1.0.0-rc.10)
+
+Through rc.9, `setup`, `seed`, `status` and `apply` used the ambient connection
+even when a target was named. Check the actual databases before replaying an
+earlier operation. A seed may already have run, `apply` can contain arbitrary
+writes and even `status` can initialize the metadata tables.
+
+These commands now use the same single-target selection as online `typegen`.
+Name a target with `--target`. Without it, a primary or sole configured target
+takes precedence over the ambient connection. Unset target fields still inherit
+the connection flags and environment. If selection produces multiple targets,
+the command stops before connecting. Run one command per intended database.
+
+`test` creates separate databases per suite. It now refuses explicit `--target`
+and `--all` instead of silently ignoring them. Use an isolated test host.
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module
@@ -725,8 +741,8 @@ surrealkit sync --all --keep-going # don't stop at the first failing target
 ```
 
 Targets are applied one at a time and there is no cross-database transaction, so
-a failing run can leave some targets applied and others not. Every operation is
-idempotent, so re-running after a fix is safe.
+a failing run can leave some targets applied and others not. Check which targets completed before retrying. Do not assume that a seed or
+a file passed to `apply` can be repeated.
 
 ## If you use the tester
 

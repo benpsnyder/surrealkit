@@ -71,8 +71,9 @@ pub struct Cli {
 
 	/// Database target to operate on (repeatable).
 	///
-	/// A `[target.<name>]` from surrealkit.toml. Omit for the ambient connection
-	/// (--host/--ns/--db and env).
+	/// A `[target.<name>]` from surrealkit.toml. Defaults to the primary
+	/// or only target, then the ambient connection. Database-wide commands
+	/// require one target. Test suites use their own databases.
 	#[arg(short = 't', long, global = true, value_name = "NAME", help_heading = SELECTION)]
 	target: Vec<String>,
 
@@ -976,7 +977,7 @@ async fn run(args: Cli) -> Result<i32> {
 			},
 		)?,
 		Commands::Setup => {
-			let db = connect(&cfg).await?;
+			let db = connect(selection.single_target()?.cfg()).await?;
 			force_setup(&db, &folder).await?;
 		}
 		Commands::Sync {
@@ -1264,7 +1265,7 @@ async fn run(args: Cli) -> Result<i32> {
 		Commands::Seed {
 			force,
 		} => {
-			let db = connect(&cfg).await?;
+			let db = connect(selection.single_target()?.cfg()).await?;
 			surrealkit::Seed::from_dir(folder.clone())
 				.vars(template_vars)
 				.force(force)
@@ -1272,7 +1273,7 @@ async fn run(args: Cli) -> Result<i32> {
 				.await?;
 		}
 		Commands::Status => {
-			let db = connect(&cfg).await?;
+			let db = connect(selection.single_target()?.cfg()).await?;
 			rollout::run_status(&db, &folder, None).await?;
 		}
 		Commands::Compat {
@@ -1302,7 +1303,7 @@ async fn run(args: Cli) -> Result<i32> {
 		Commands::Apply {
 			path,
 		} => {
-			let db = connect(&cfg).await?;
+			let db = connect(selection.single_target()?.cfg()).await?;
 			let sql = std::fs::read_to_string(&path)?;
 			let sql = template_vars.apply(&sql)?;
 			exec_surql(&db, &sql).await?;
@@ -1324,6 +1325,12 @@ async fn run(args: Cli) -> Result<i32> {
 			exec,
 			exec_root_token,
 		} => {
+			if target_selection_used {
+				bail!(
+					"test creates per-suite databases. Use --host and the test connection flags \
+					 instead of --target or --all"
+				);
+			}
 			let exec: Vec<String> = match exec {
 				Some(cmd) => {
 					let argv: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
