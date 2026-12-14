@@ -5,11 +5,12 @@ name: effect-surrealkit CI
 # compile.rs, the corpus) runs these too, because the generated TypeScript is
 # where such a change shows.
 #
-# Branches are tested through their pull request; pushes run only on main.
+# Branches are tested through their pull request; pushes qualify main and the fork integration branch.
 on:
     push:
         branches:
             - main
+            - v1-effect
         paths: &effect_paths
             - "Cargo.toml"
             - "Cargo.lock"
@@ -81,6 +82,14 @@ jobs:
 
             - name: Build
               run: npm run build
+
+            - name: Compare generator output and cost with rc.7
+              if: matrix.node == '24' && github.head_ref == 'feat/rc.8'
+              run: |
+                  curl --fail --silent --show-error --retry 3 \
+                      https://raw.githubusercontent.com/benpsnyder/surrealkit/0d5274c59b7ae51ec60a478b5af99ba034fb6080/dist/cli.js \
+                      -o "$RUNNER_TEMP/rc7.mjs"
+                  node scripts/generation-bench.mjs "$RUNNER_TEMP/rc7.mjs"
 
             # `prepare` builds the package, so a Git install and a publish both
             # carry dist/; fail if the tarball would not.
