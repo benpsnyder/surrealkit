@@ -20,7 +20,7 @@ use crate::rollout::{
 use crate::schema_state::{
 	CatalogEntity, EntityKey, EntityKind, SchemaFile, Unmatched, build_catalog_snapshot,
 	canonicalise_keys, collect_schema_files_at, ensure_local_state_dirs_for, overwrite_sequences,
-	prepare_schema_sql, reconcile_garbled, render_remove_sql,
+	prepare_schema_sql, prepare_with_indexes, reconcile_garbled, render_remove_sql,
 };
 use crate::setup::{run_setup, run_setup_embedded};
 use crate::variables::TemplateVars;
@@ -430,6 +430,15 @@ async fn run_sync_with_files(
 	let removed_paths: Vec<String> =
 		tracked.keys().filter(|path| !file_paths.contains(*path)).cloned().collect();
 
+	let mut indexes = if opts.dry_run
+		|| opts.allow_all_statements
+		|| !garbled.is_empty()
+		|| files.iter().all(|file| tracked.get(&file.path) == Some(&file.hash))
+	{
+		BTreeMap::new()
+	} else {
+		managed_indexes(db, &managed, &desired_catalog.entities, &tracked).await
+	};
 	let mut changed_count = 0usize;
 	let mut apply_errors = 0usize;
 	let mut synced_paths = BTreeSet::new();
@@ -451,7 +460,11 @@ async fn run_sync_with_files(
 		}
 
 		let sql = substitute(&file.sql, &file.path)?;
-		let applied = match prepare_schema_sql(&sql) {
+		let prepared = match indexes.remove(&file.path) {
+			Some(live) if sql == file.sql => prepare_with_indexes(&sql, live),
+			_ => prepare_schema_sql(&sql),
+		};
+		let applied = match prepared {
 			Ok(prepared) => {
 				for warning in crate::rollout::relevant_warnings(db, prepared.warnings).await {
 					log::warn!("{}: {warning}", file.path);
@@ -898,6 +911,69 @@ async fn upsert_meta(db: &Surreal<Any>, key: &str, value: serde_json::Value) -> 
 	write_partition(db, Partition::Meta.as_str(), &rows, PartitionWrite::Merge).await
 }
 
+/// Only reuse an active definition from the same successful sync. Multiple declarations
+/// (including aliases with different quoting) must keep their original apply order.
+async fn managed_indexes(
+	db: &Surreal<Any>,
+	managed: &[ManagedEntityRecord],
+	desired: &[CatalogEntity],
+	tracked: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeMap<EntityKey, String>> {
+	use crate::rollout::{info_json, unquote_ident};
+
+	let identity = |e: &CatalogEntity| {
+		(unquote_ident(e.scope.as_deref().unwrap_or_default()), unquote_ident(&e.name))
+	};
+	let mut previous = BTreeMap::new();
+	for record in managed.iter().filter(|r| r.entity.kind == EntityKind::Index) {
+		previous
+			.entry(identity(&record.entity))
+			.and_modify(|slot| *slot = None)
+			.or_insert(Some(record));
+	}
+	let mut candidates = BTreeMap::new();
+	for index in desired.iter().filter(|e| e.kind == EntityKind::Index) {
+		let id = identity(index);
+		// An unresolved name can alias any of the other declarations after substitution.
+		if id.0.contains("${") || id.1.contains("${") {
+			return BTreeMap::new();
+		}
+		let Some(Some(record)) = previous.remove(&id) else {
+			candidates.remove(&id);
+			continue;
+		};
+		let old = &record.entity;
+		if record.state == "active"
+			&& record.active_rollout_id.is_none()
+			&& old.source_path == index.source_path
+			&& old.statement_hash == index.statement_hash
+			&& old.migration == index.migration
+			&& tracked.get(&index.source_path) == Some(&old.file_hash)
+			&& old.file_hash != index.file_hash
+		{
+			candidates.insert(id, index);
+		}
+	}
+
+	// One bound lookup per candidate table. A missing or unreadable definition gets
+	// the usual OVERWRITE, so a missing index is recreated and drift is repaired.
+	let mut out = BTreeMap::<String, BTreeMap<EntityKey, String>>::new();
+	let mut tables = BTreeMap::new();
+	for ((table, name), index) in candidates {
+		if let std::collections::btree_map::Entry::Vacant(entry) = tables.entry(table.clone()) {
+			entry.insert(info_json(db, "INFO FOR TABLE $table;", Some(&table)).await.ok());
+		}
+		if let Some(definition) =
+			tables[&table].as_ref().and_then(|info| info.get("indexes")?.get(&name)?.as_str())
+		{
+			out.entry(index.source_path.clone())
+				.or_default()
+				.insert(index.key(), definition.to_string());
+		}
+	}
+	out
+}
+
 /// Managed sequences whose definition changed, apart from those the files now
 /// define with an explicit `OVERWRITE` (applying those does reset them, and
 /// `prepare_schema_sql` warns about that instead).
@@ -1050,6 +1126,90 @@ mod tests {
 		names.retain(|name: &String| !name.starts_with("__"));
 		names.sort();
 		names
+	}
+
+	#[tokio::test]
+	async fn an_unrelated_field_edit_preserves_a_managed_index() {
+		let db = mem().await;
+		let original = "DEFINE TABLE person SCHEMALESS;
+			DEFINE INDEX by_email ON person FIELDS email UNIQUE;
+			DEFINE SEQUENCE order_no BATCH 1 START 1;";
+		let project = Project::new(original);
+		project.sync(&db).await.unwrap();
+		assert_eq!(next_id(&db).await, 1);
+
+		let edited = format!("{original} DEFINE FIELD note ON person TYPE option<string>;");
+		project.write(&edited);
+		let module = project.layout.module();
+		let files =
+			collect_schema_files_at(project.layout.folder(), &project.layout.schema_dir()).unwrap();
+		let desired = build_catalog_snapshot(&files, false).unwrap();
+		let managed =
+			load_managed_entities(&db, module, Some(project.layout.folder())).await.unwrap();
+		let tracked = load_sync_hashes(&db, module).await.unwrap();
+		let index = managed.iter().find(|r| r.entity.kind == EntityKind::Index).unwrap();
+		let mut stale = index.clone();
+		stale.entity.file_hash.clear();
+		let mut pending = index.clone();
+		pending.active_rollout_id = Some("pending".into());
+		for invalid in [stale, pending] {
+			assert!(managed_indexes(&db, &[invalid], &desired.entities, &tracked).await.is_empty());
+		}
+		let mut collision = desired.entities.clone();
+		let mut alias = index.entity.clone();
+		alias.name = "`by_email`".into();
+		alias.source_path = "other.surql".into();
+		collision.push(alias);
+		assert!(managed_indexes(&db, &managed, &collision, &tracked).await.is_empty());
+
+		let mut indexes = managed_indexes(&db, &managed, &desired.entities, &tracked).await;
+		let live = indexes.remove(&files[0].path).expect("previously applied index");
+		assert_eq!(live.len(), 1);
+		let prepared = prepare_with_indexes(&edited, live).unwrap();
+		assert_eq!(prepared.statements, 4);
+		assert_eq!(prepared.sql.matches("DEFINE INDEX").count(), 1);
+		assert!(prepared.sql.contains("DEFINE INDEX IF NOT EXISTS by_email"), "{}", prepared.sql);
+		assert!(prepared.sql.contains("DEFINE SEQUENCE IF NOT EXISTS order_no"));
+		project.sync(&db).await.unwrap();
+		let recorded =
+			load_managed_entities(&db, module, Some(project.layout.folder())).await.unwrap();
+		let actual: BTreeSet<_> = recorded.into_iter().map(|row| row.entity).collect();
+		assert_eq!(actual, desired.entities.into_iter().collect());
+		assert_eq!(next_id(&db).await, 2);
+	}
+
+	#[tokio::test]
+	async fn sync_repairs_a_missing_or_drifted_index_and_applies_real_edits() {
+		async fn indexes(db: &Surreal<Any>) -> serde_json::Value {
+			crate::rollout::info_json(db, "INFO FOR TABLE $table;", Some("person")).await.unwrap()["indexes"].clone()
+		}
+		let db = mem().await;
+		let original = "DEFINE TABLE person SCHEMALESS; DEFINE INDEX IF NOT EXISTS by_name ON person FIELDS name;";
+		let mut project = Project::new(original);
+		project.sync(&db).await.unwrap();
+		let initial = indexes(&db).await;
+		assert_eq!(initial.as_object().unwrap().len(), 1);
+		exec_surql(&db, "REMOVE INDEX by_name ON person;").await.unwrap();
+		project.write(&format!("{original} DEFINE FIELD n ON person TYPE int;"));
+		project.sync(&db).await.unwrap();
+		assert_eq!(indexes(&db).await, initial);
+		exec_surql(&db, "DEFINE INDEX OVERWRITE by_name ON person FIELDS other;").await.unwrap();
+		assert_ne!(indexes(&db).await, initial);
+		project.write(original);
+		project.sync(&db).await.unwrap();
+		assert_eq!(indexes(&db).await, initial);
+
+		project.write(&original.replace("FIELDS name", "FIELDS name UNIQUE"));
+		project.sync(&db).await.unwrap();
+		assert!(indexes(&db).await["by_name"].as_str().unwrap().contains("UNIQUE"));
+		let template = original.replace("FIELDS name", "FIELDS ${FIELD}");
+		project.opts.vars.vars.insert("FIELD".to_string(), "name".to_string());
+		project.write(&template);
+		project.sync(&db).await.unwrap();
+		project.opts.vars.vars.insert("FIELD".to_string(), "other".to_string());
+		project.write(&format!("{template} DEFINE FIELD added ON person TYPE string;"));
+		project.sync(&db).await.unwrap();
+		assert!(indexes(&db).await["by_name"].as_str().unwrap().contains("FIELDS other"));
 	}
 
 	#[tokio::test]

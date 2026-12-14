@@ -1099,7 +1099,30 @@ impl fmt::Display for PrepareWarning {
 /// regex literals included, reaches the server exactly as written. Non-`DEFINE`
 /// statements pass through unchanged.
 pub fn prepare_schema_sql(sql: &str) -> Result<PreparedSql> {
+	prepare_with_indexes(sql, BTreeMap::new())
+}
+
+/// Sync supplies only unambiguous managed indexes with a matching previous definition.
+/// Compare the actual, substituted statement with the database as well. Even a matching
+/// catalog hash can hide drift, or a change of whitespace inside a quoted string.
+pub(crate) fn prepare_with_indexes(
+	sql: &str,
+	mut indexes: BTreeMap<EntityKey, String>,
+) -> Result<PreparedSql> {
 	let statements = crate::surql_scan::scan(sql).map_err(|err| anyhow!("{err}"))?;
+	// The snapshot is a set. It can collapse two statements with the same normalized
+	// hash, so check the actual file for duplicate keys before changing any modifier.
+	if !indexes.is_empty() {
+		let mut seen = BTreeSet::new();
+		for stmt in &statements {
+			if stmt.is_word(sql, 1, "INDEX")
+				&& let Some(index) = parse_define_entity(stmt, sql)
+				&& !seen.insert(index.key())
+			{
+				indexes.remove(&index.key());
+			}
+		}
+	}
 	let mut out = String::with_capacity(sql.len() + statements.len() * 16);
 	let mut warnings = Vec::new();
 	for stmt in &statements {
@@ -1112,7 +1135,13 @@ pub fn prepare_schema_sql(sql: &str) -> Result<PreparedSql> {
 		let kind = stmt.tok_text(sql, head.kind_index).unwrap_or_default();
 		let name = || ident_at(stmt, sql, head.name_index).unwrap_or_default();
 		let is_sequence = kind.eq_ignore_ascii_case("SEQUENCE");
-		let replacement = match (is_sequence, head.modifier) {
+		let unchanged_index = !indexes.is_empty()
+			&& kind.eq_ignore_ascii_case("INDEX")
+			&& head.modifier != DefineModifier::Overwrite
+			&& parse_define_entity(stmt, sql)
+				.and_then(|index| indexes.get(&index.key()))
+				.is_some_and(|live| same_index(stmt, sql, live));
+		let replacement = match (is_sequence || unchanged_index, head.modifier) {
 			(true, DefineModifier::None) => Some(" IF NOT EXISTS"),
 			(true, DefineModifier::IfNotExists) => None,
 			(true, DefineModifier::Overwrite) => {
@@ -1126,11 +1155,7 @@ pub fn prepare_schema_sql(sql: &str) -> Result<PreparedSql> {
 			(false, DefineModifier::IfNotExists) => Some("OVERWRITE"),
 			(false, DefineModifier::Overwrite) => None,
 		};
-		// Every kind but a sequence is applied with OVERWRITE.
-		if !is_sequence
-			&& kind.eq_ignore_ascii_case("ACCESS")
-			&& is_keyless_record_access(stmt, sql)
-		{
+		if kind.eq_ignore_ascii_case("ACCESS") && is_keyless_record_access(stmt, sql) {
 			warnings.push(PrepareWarning::KeylessRecordAccess {
 				name: name(),
 				line: stmt.line,
@@ -1152,6 +1177,45 @@ pub fn prepare_schema_sql(sql: &str) -> Result<PreparedSql> {
 		statements: statements.len(),
 		warnings,
 	})
+}
+
+/// Compare the scanner tokens, not collapsed whitespace or a case-folded definition.
+/// Only the head, ON [TABLE] and the FIELDS/COLUMNS spelling are interchangeable.
+/// Keep names, field paths, literal contents and all optional clauses exact.
+fn same_index(stmt: &crate::surql_scan::Stmt, sql: &str, definition: &str) -> bool {
+	fn parts<'a>(stmt: &crate::surql_scan::Stmt, src: &'a str) -> Option<Vec<&'a str>> {
+		use crate::surql_scan::TokKind;
+		let name = define_head(stmt, src)?.name_index;
+		if stmt
+			.tokens
+			.iter()
+			.any(|token| matches!(token.kind, TokKind::Param | TokKind::Placeholder | TokKind::Js))
+		{
+			return None;
+		}
+		if !stmt.is_word(src, 1, "INDEX") || !stmt.is_word(src, name + 1, "ON") {
+			return None;
+		}
+		let table = name + 2 + usize::from(stmt.is_word(src, name + 2, "TABLE"));
+		let mut parts = vec![stmt.tok_text(src, name)?, stmt.tok_text(src, table)?];
+		for i in table + 1..stmt.tokens.len() {
+			if i == table + 1 && (stmt.is_word(src, i, "FIELDS") || stmt.is_word(src, i, "COLUMNS"))
+			{
+				parts.push("FIELDS");
+			} else {
+				parts.push(stmt.tok_text(src, i)?);
+			}
+		}
+		Some(parts)
+	}
+
+	let Ok(live) = crate::surql_scan::scan(definition) else {
+		return false;
+	};
+	let [live] = live.as_slice() else {
+		return false;
+	};
+	parts(stmt, sql).is_some_and(|wanted| parts(live, definition).as_ref() == Some(&wanted))
 }
 
 /// Whether a `DEFINE ACCESS` is a record (or bearer-for-record) access method
@@ -3432,6 +3496,37 @@ DEFINE ACCESS acc ON DATABASE TYPE RECORD
 		let prepared = prepare(sql);
 		assert_eq!(prepared.sql.trim(), expected);
 		assert!(prepared.warnings.is_empty(), "{:?}", prepared.warnings);
+	}
+
+	#[test]
+	fn only_an_equal_live_index_gets_a_guard_during_sync() {
+		let key = EntityKey {
+			kind: EntityKind::Index,
+			scope: Some("t".into()),
+			name: "i".into(),
+		};
+		let live = "DEFINE INDEX i ON t FIELDS a, b UNIQUE COMMENT 'two  spaces'";
+		let prepare = |sql: &str| {
+			prepare_with_indexes(sql, BTreeMap::from([(key.clone(), live.to_string())])).unwrap()
+		};
+		let sql = "DEFINE INDEX i ON TABLE t COLUMNS a, /* same */ b UNIQUE COMMENT 'two  spaces';";
+		assert_eq!(prepare(sql).sql.trim(), sql.replacen("INDEX", "INDEX IF NOT EXISTS", 1));
+		assert!(prep(sql).contains("INDEX OVERWRITE"));
+		let guarded = sql.replace("INDEX i", "INDEX IF NOT EXISTS i");
+		assert_eq!(prepare(&guarded).sql.trim(), guarded);
+		for changed in [
+			sql.replace("two  spaces", "two spaces"),
+			sql.replace("a,", "A,"),
+			sql.replace("a, /* same */ b", "b, a"),
+			sql.replace(" UNIQUE", ""),
+			sql.replace("INDEX i", "INDEX OVERWRITE i"),
+			sql.replace("TABLE t", "TABLE other"),
+		] {
+			assert!(prepare(&changed).sql.contains("INDEX OVERWRITE"), "{changed}");
+		}
+		let duplicate = prepare(&format!("{sql}{sql}"));
+		assert_eq!(duplicate.sql.matches("INDEX OVERWRITE").count(), 2);
+		assert_eq!(duplicate.statements, 2);
 	}
 
 	#[test]
