@@ -435,6 +435,17 @@ With `--schema`, that target must accept the module (its `schemas` list).
 Unknown keys in `[typegen]` are an error, so a misspelt key cannot silently turn
 an output off.
 
+When you run `typegen`, `sync` or `compile` from a subdirectory, the CLI uses
+the nearest `surrealkit.toml` above it. Configured JSON and TypeScript destinations
+are relative to that file. Explicit `--out` and `--typescript` paths stay relative
+to your working directory. Source folders still use the usual `--folder` setting.
+
+Run the CLI from the project root when generation would use a parent project's
+formatter or external emitter. This includes `typegen --from`, `--check` and
+`--stdout`, which can still render configured outputs. A database read with
+`typegen --json` returns only the document. It and `sync --dry-run` can read
+the parent settings from a subdirectory without running those commands.
+
 Configure the outputs in `surrealkit.toml`:
 
 ```toml

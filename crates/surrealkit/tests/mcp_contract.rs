@@ -209,3 +209,171 @@ fn template_variables_resolve_from_the_servers_dotenv() {
 	assert_eq!(ctx.vars.apply("${MCP_DOTENV_TEST_FLAG}").unwrap(), "from_flag");
 	assert_eq!(ctx.vars.apply("${MCP_DOTENV_TEST_OTHER}").unwrap(), "toml_only");
 }
+
+#[cfg(feature = "kv-mem")]
+mod typegen_snapshot {
+	use std::fs;
+
+	use rmcp::handler::server::wrapper::Parameters;
+	use rmcp::model::CallToolResult;
+	use serde_json::Value;
+	use surrealkit::mcp::tools::TypegenInput;
+	use surrealkit::typegen::{LoadedDocument, canonical::semantic_digest, load_document};
+	use tempfile::TempDir;
+
+	use super::*;
+
+	async fn generate(dir: &TempDir, config: &str, write: bool) -> CallToolResult {
+		fs::write(dir.path().join("surrealkit.toml"), config).expect("configuration");
+		let cfg = ServerConfig::new(
+			dir.path().to_path_buf(),
+			DbOverrides {
+				host: Some("mem://".into()),
+				ns: Some("sample".into()),
+				db: Some("catalog".into()),
+				folder: Some("database".into()),
+				..DbOverrides::default()
+			},
+			Vec::new(),
+		)
+		.expect("server config");
+		SurrealKitMcp::new(cfg)
+			.typegen(Parameters(TypegenInput {
+				work: Default::default(),
+				write,
+			}))
+			.await
+	}
+
+	async fn check(version: u32, stamp: bool, write: bool) -> Value {
+		let dir = TempDir::new().expect("working folder");
+		let mut config = format!("[typegen]\nschema_version = {version}\ngenerated_at = {stamp}\n");
+		let default_path = dir.path().join("database/types/schema.json");
+		let ts = dir.path().join("interfaces.ts");
+		let path = if version == 2 {
+			let json = dir.path().join("catalog.json");
+			config.push_str(&format!(
+				"json = {}\ntypescript = {}\n",
+				toml::Value::String(json.display().to_string()),
+				toml::Value::String(ts.display().to_string()),
+			));
+			json
+		} else {
+			default_path.clone()
+		};
+		let result = generate(&dir, &config, write).await;
+		assert_ne!(result.is_error, Some(true), "{:?}", result.content);
+		let doc = result.structured_content.expect("typed document");
+		let blocks = serde_json::to_value(result.content).expect("content");
+		let text = blocks
+			.as_array()
+			.and_then(|items| items.last())
+			.and_then(|item| item["text"].as_str())
+			.expect("legacy JSON response");
+		assert_eq!(serde_json::from_str::<Value>(text).expect("text document"), doc);
+		assert_eq!(doc["version"], version);
+		assert_eq!(doc.get("generatedAt").is_some(), version == 1 && stamp);
+		if version == 2 {
+			assert_eq!(doc["semanticDigest"], semantic_digest(&doc).expect("digest"));
+			assert!(!default_path.exists());
+			assert_eq!(ts.is_file(), write);
+		}
+		if write {
+			let stored: Value =
+				serde_json::from_slice(&fs::read(&path).expect("output")).expect("JSON");
+			assert_eq!(doc, stored);
+			assert_eq!(
+				matches!(load_document(&path).expect("valid document"), LoadedDocument::V2(_)),
+				version == 2
+			);
+		} else {
+			assert!(!path.exists());
+		}
+		doc
+	}
+
+	#[tokio::test]
+	async fn stamped_v1() {
+		for write in [false, true] {
+			let doc = check(1, true, write).await;
+			assert!(doc["generatedAt"].as_str().is_some_and(|s| !s.is_empty()));
+		}
+	}
+
+	#[tokio::test]
+	async fn unstamped_v1() {
+		assert_eq!(check(1, false, false).await, check(1, false, true).await);
+	}
+
+	#[tokio::test]
+	async fn v2_with_either_clock_setting() {
+		for stamp in [false, true] {
+			assert_eq!(check(2, stamp, false).await, check(2, stamp, true).await);
+		}
+	}
+
+	#[tokio::test]
+	async fn unsupported_version_never_returns_a_different_document() {
+		let dir = TempDir::new().expect("working folder");
+		for write in [false, true] {
+			let result = generate(&dir, "[typegen]\nschema_version = 3\n", write).await;
+			assert_eq!(result.is_error, Some(true));
+			assert!(result.structured_content.is_none());
+			assert!(!dir.path().join("database/types/schema.json").exists());
+		}
+	}
+}
+
+#[cfg(feature = "kv-mem")]
+#[tokio::test]
+async fn types_resource_reads_the_written_document_at_the_configured_location() {
+	use std::fs;
+	use std::sync::Arc;
+
+	use rmcp::handler::server::wrapper::Parameters;
+	use serde_json::Value;
+	use surrealkit::mcp::tools::TypegenInput;
+	use surrealkit::mcp::{CallContext, WorkRequest, resources};
+
+	for output in ["", "json = 'generated/catalog.json'", "json = 'generated'"] {
+		let dir = tempfile::TempDir::new().expect("project");
+		fs::write(
+			dir.path().join("surrealkit.toml"),
+			format!("[typegen]\nschema_version = 2\n{output}\n"),
+		)
+		.expect("config");
+		let cfg = ServerConfig::new(
+			dir.path().to_path_buf(),
+			DbOverrides {
+				host: Some("mem://".into()),
+				ns: Some("sample".into()),
+				db: Some("catalog".into()),
+				folder: Some("database".into()),
+				..DbOverrides::default()
+			},
+			Vec::new(),
+		)
+		.expect("server");
+		let work = WorkRequest::default();
+		let ctx = CallContext::resolve(&Arc::new(cfg.clone()), &work).expect("context");
+		let uri = "surrealkit://types/schema";
+		if !output.is_empty() {
+			let old = dir.path().join("database/types/schema.json");
+			fs::create_dir_all(old.parent().expect("default folder")).expect("folder");
+			fs::write(old, r#"{"version":1}"#).expect("previous default");
+			assert!(resources::read(&ctx, uri).is_err(), "must not return the stale default");
+		}
+		let result = SurrealKitMcp::new(cfg)
+			.typegen(Parameters(TypegenInput {
+				work,
+				write: true,
+			}))
+			.await;
+		let document = result.structured_content.expect("generated document");
+		assert_eq!(document["version"], 2);
+		let contents =
+			serde_json::to_value(resources::read(&ctx, uri).expect("resource")).expect("contents");
+		let text = contents[0]["text"].as_str().expect("resource text");
+		assert_eq!(serde_json::from_str::<Value>(text).expect("document"), document);
+	}
+}

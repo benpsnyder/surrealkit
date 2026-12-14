@@ -31,6 +31,7 @@ use crate::config::connect;
 use crate::paths::safe_join;
 use crate::project::Target;
 use crate::selection::Selection;
+use crate::typegen::{LoadedDocument, TypegenOpts};
 
 /// Connect to the one target this call operates on.
 ///
@@ -877,10 +878,10 @@ impl SurrealKitMcp {
 	/// Introspect the live schema into a typed document.
 	#[tool(
 		name = "typegen",
-		description = "Introspect the target database and return a typed schema document: \
-		               tables with their fields, events and indexes, plus functions, params, \
-		               analyzers, accesses and more. Read-only unless write: true, which \
-		               also saves it to [typegen] json in surrealkit.toml, or to \
+		description = "Introspect the target database and return the schema document selected by \
+		               [typegen] schema_version (default 1). Only version 1 can include generatedAt, \
+		               controlled by [typegen] generated_at. Read-only unless write: true, which \
+		               saves the same document to [typegen] json in surrealkit.toml, or to \
 		               <folder>/types/schema.json when that is unset, and regenerates \
 		               TypeScript when [typegen] typescript is configured.",
 		annotations(
@@ -894,13 +895,16 @@ impl SurrealKitMcp {
 	pub async fn typegen(&self, Parameters(input): Parameters<TypegenInput>) -> CallToolResult {
 		let server = self.clone();
 		run_captured(
-			|doc: &crate::typegen::SchemaTypes| {
-				format!(
-					"{} table(s), {} function(s), {} param(s)",
-					doc.tables.len(),
-					doc.functions.len(),
-					doc.params.len()
-				)
+			|doc: &LoadedDocument| {
+				let (tables, functions, params) = match doc {
+					LoadedDocument::V1(v1) => {
+						(v1.tables.len(), v1.functions.len(), v1.params.len())
+					}
+					LoadedDocument::V2(v2) => {
+						(v2.tables.len(), v2.functions.len(), v2.params.len())
+					}
+				};
+				format!("{tables} table(s), {functions} function(s), {params} param(s)")
 			},
 			|| async move {
 				let ctx = server.context(&input.work)?;
@@ -925,31 +929,24 @@ impl SurrealKitMcp {
 				let db = connect(target.cfg())
 					.await
 					.with_context(|| format!("connecting to target {:?}", target.name()))?;
-				let doc = crate::typegen::generate(&db).await?;
-				if input.write {
-					let _guard = server.lock_folder(&ctx.folder).await;
-					crate::typegen::run_typegen(
-						&db,
-						&ctx.folder,
-						crate::typegen::TypegenOpts {
-							out: ctx.typegen.json_path()?,
-							// Never true: on stdio, stdout is the JSON-RPC channel.
-							stdout: false,
-							pretty: true,
-							ts_out: ctx.typegen.typescript_path()?,
-							ts_format: ctx.typegen.format.clone(),
-							strict: ctx.typegen.strict,
-							check: false,
-							omit_generated_at: !ctx.typegen.stamps_generated_at(),
-							schema_version: ctx.typegen.schema_version()?,
-							emitters: ctx.typegen.emitters()?,
-							acknowledge: ctx.typegen.acknowledgements()?,
-							emitter_failures_fatal: false,
-						},
-					)
-					.await?;
+				let mut opts = TypegenOpts {
+					pretty: true,
+					strict: ctx.typegen.strict,
+					omit_generated_at: !ctx.typegen.stamps_generated_at(),
+					schema_version: ctx.typegen.schema_version()?,
+					acknowledge: ctx.typegen.acknowledgements()?,
+					// stdout remains the JSON-RPC channel. A read never resolves output commands.
+					..TypegenOpts::default()
+				};
+				if !input.write {
+					return crate::typegen::typegen_document(&db, None, opts).await;
 				}
-				Ok(doc)
+				let _guard = server.lock_folder(&ctx.folder).await;
+				opts.out = ctx.typegen.json_path()?;
+				opts.ts_out = ctx.typegen.typescript_path()?;
+				opts.ts_format.clone_from(&ctx.typegen.format);
+				opts.emitters = ctx.typegen.emitters()?;
+				crate::typegen::typegen_document(&db, Some(&ctx.folder), opts).await
 			},
 		)
 		.await
