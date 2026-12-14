@@ -58,6 +58,12 @@ export type {
 	TransactionError,
 	TransactionOptions,
 } from './interactive.js';
+export {
+	runOnTransaction,
+	type ScopedExecute,
+	type ScopedTransaction,
+	withScopedTransaction,
+} from './interactive.js';
 export { metrics } from './internal/trace.js';
 export type { LiveError, LiveEvent } from './live.js';
 export type { PipelineOptions, PipelineResults } from './pipeline.js';
