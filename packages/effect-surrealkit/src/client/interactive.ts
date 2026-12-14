@@ -2,7 +2,7 @@ import { Context, Duration, Effect, Exit, type Schedule, Stream } from 'effect';
 
 import {
 	type Bindings,
-	type Capability,
+	Capability,
 	type Classifier,
 	type Execute,
 	inTransactionScope,
@@ -537,12 +537,19 @@ export const withScopedTransaction = <A, E, R>(
 	options?: SdkTransactionOptions,
 ): Effect.Effect<
 	A,
-	E | StatementScopeError | TransactionFailure,
+	E | StatementScopeError | StatementUnsupported | TransactionFailure,
 	Exclude<R, Transaction<RegionBound>> | Surreal | Capability.Transactions
 > =>
 	Effect.gen(function* () {
 		if ((yield* activeTransaction) || (yield* inTransactionScope))
 			return yield* Effect.fail(scopeError('withScopedTransaction'));
+		// Dynamic consumers can run an Effect with an HTTP-only layer even
+		// though a typed caller must provide the transaction capability.
+		if (
+			(yield* Effect.serviceOption(Capability.Transactions))._tag ===
+			'None'
+		)
+			return yield* Effect.fail(unsupported());
 		const db = yield* Surreal;
 		return yield* db.withTransaction<A, E, R>(
 			(tx) => body(Object.freeze({ execute: scopedExecutor(tx) })),

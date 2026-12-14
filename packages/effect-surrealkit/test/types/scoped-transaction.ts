@@ -12,6 +12,7 @@ import {
 import {
 	runOnTransaction,
 	type StatementScopeError,
+	type StatementUnsupported,
 	withScopedTransaction,
 } from '../../src/client/index.js';
 import { make } from '../../src/statement/index.js';
@@ -63,6 +64,7 @@ exact<
 		Effect.Error<typeof program>,
 		| TransactionFailure
 		| StatementScopeError
+		| StatementUnsupported
 		| Expected
 		| { readonly _tag: 'BodyStopped' }
 	>
