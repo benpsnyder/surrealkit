@@ -69,28 +69,28 @@ exact<
 		| { readonly _tag: 'BodyStopped' }
 	>
 >(true);
-// @ts-expect-error a typed handle cannot escape its owning scope
+// @ts-expect-error [scoped-transaction/handle-escape] a typed handle cannot escape its owning scope
 withScopedTransaction((tx) => Effect.succeed(tx));
-// @ts-expect-error detached execution cannot escape either
+// @ts-expect-error [scoped-transaction/executor-escape] detached execution cannot escape either
 withScopedTransaction((tx) => Effect.succeed(tx.execute));
-// @ts-expect-error a deferred statement belongs to the transaction
+// @ts-expect-error [scoped-transaction/operation-escape] a deferred statement belongs to the transaction
 withScopedTransaction((tx) => Effect.succeed(tx.execute(foreign, 'ok', 1)));
 withScopedTransaction((tx) =>
-	// @ts-expect-error a captured operation cannot be returned as a closure
+	// @ts-expect-error [scoped-transaction/closure-escape] a captured operation cannot be returned as a closure
 	Effect.succeed(() => tx.execute(foreign, 'ok', 1)),
 );
 withScopedTransaction((tx) => {
-	// @ts-expect-error the binder's second argument is required
+	// @ts-expect-error [scoped-transaction/missing-argument] the binder's second argument is required
 	tx.execute(foreign, 'ok');
-	// @ts-expect-error both input positions have exact types
+	// @ts-expect-error [scoped-transaction/argument-types] both input positions have exact types
 	tx.execute(foreign, 1, 'ok');
-	// @ts-expect-error execution accepts no extra retry controls
+	// @ts-expect-error [scoped-transaction/retry-option] execution accepts no extra retry controls
 	tx.execute(foreign, 'ok', 1, { retryConflicts: true });
-	// @ts-expect-error commit belongs only to the owner
+	// @ts-expect-error [scoped-transaction/commit] commit belongs only to the owner
 	tx.commit();
-	// @ts-expect-error nesting is unavailable
+	// @ts-expect-error [scoped-transaction/nested] nesting is unavailable
 	tx.withTransaction(() => Effect.void);
-	// @ts-expect-error session selection cannot be changed through this executor
+	// @ts-expect-error [scoped-transaction/session] session selection cannot be changed through this executor
 	tx.use({});
 	return Effect.void;
 });
@@ -109,13 +109,13 @@ export function check<Region>(tx: TransactionHandle<Region>, db: Connection) {
 	exact<Types.Equals<Effect.Services<typeof result>, Transaction<Region>>>(
 		true,
 	);
-	// @ts-expect-error required input
+	// @ts-expect-error [scoped-transaction/borrow-missing] required input
 	runOnTransaction(tx, read);
-	// @ts-expect-error input type is the codec's
+	// @ts-expect-error [scoped-transaction/borrow-type] input type is the codec's
 	runOnTransaction(tx, read, { n: '42' });
-	// @ts-expect-error retry authority belongs to the opener
+	// @ts-expect-error [scoped-transaction/borrow-retry] retry authority belongs to the opener
 	runOnTransaction(tx, read, { n: 42 }, { retryConflicts: true });
-	// @ts-expect-error a root connection is not an issued transaction handle
+	// @ts-expect-error [scoped-transaction/borrow-root] a root connection is not an issued transaction handle
 	runOnTransaction(db, read, { n: 42 });
 	return result;
 }
