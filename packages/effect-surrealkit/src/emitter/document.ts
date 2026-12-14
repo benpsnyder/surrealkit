@@ -739,6 +739,7 @@ export const declaredNames = (document: SchemaDocument): DeclaredNames => ({
 										part.name,
 										{
 											kind: kindText(part.kind),
+											write: 'derived' as const,
 											rejectsNone: true as const,
 										},
 									] as const,
@@ -754,6 +755,15 @@ export const declaredNames = (document: SchemaDocument): DeclaredNames => ({
 													field.optional,
 												),
 											}),
+											...(field.computed ||
+											(field.value &&
+												!field.value.readsInput)
+												? { write: 'derived' as const }
+												: field.readonly
+													? {
+															write: 'create' as const,
+														}
+													: {}),
 											...(rejectsNone(table, field) && {
 												rejectsNone: true as const,
 											}),
