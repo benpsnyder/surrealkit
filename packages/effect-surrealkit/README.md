@@ -4176,3 +4176,35 @@ SURREALDB_HOST=ws://127.0.0.1:8000 SURREALDB_USER=root SURREALDB_PASSWORD=root \
 `scripts/roundtrip.mjs` compiles the corpus's portable modules, then runs
 `surrealkit test --exec`; the suite's first check is that the prepared
 database's `SURREALKIT_EXEC_SCHEMA_DIGEST` equals the compiled `semanticDigest`.
+
+### Browser, Worker and stream checks
+
+The CI host tests run on Linux x64 with a fresh in-memory server. Build the
+client with `bun ci --ignore-scripts` followed by `npm run build`. Set
+`SURREAL_BIN` to a 3.3.5 or 4.0.2 executable, `EXPECTED_SERVER` to that
+version and `CHROME_BIN` to a local Chromium executable. Then run
+
+```sh
+(cd test/runtime/workerd && bun ci --ignore-scripts)
+export WORKERD_BIN="$PWD/test/runtime/workerd/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+bun scripts/test-hosts.mjs
+```
+
+Each host checks native values, interruption, recovery and an uncertain write
+over WebSocket and HTTP. Both hosts use the built modules. A missing host or a
+missing check fails the command. To compare the same projection and decoder
+with raw SDK execution, use Node 26.13.1 on Linux with the same database
+settings. Keep both output files for comparison.
+
+```sh
+node scripts/bench-execution.mjs > measurements.jsonl
+node scripts/bench-report.mjs < measurements.jsonl > summary.json
+```
+
+The timing script uses fresh processes, 1, 128 and 1,024 rows, and 0, 10 and
+40 ms of added delay. It distinguishes first-row latency, completion, V8
+allocation and process peak RSS. Time to first row can regress even when
+total allocations fall. The [keyset test](test/keyset-engine.test.ts)
+also requires an independently known, immutable prefix. An ordinary page
+cursor alone cannot exclude inserts below that cursor. Refetch a complete
+snapshot when the application cannot prove continuity.
