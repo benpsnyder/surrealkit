@@ -19,6 +19,7 @@
 import { Schema, SchemaTransformation } from 'effect';
 import { escapeIdent } from 'surrealdb';
 
+import { ExactInput } from '../row.js';
 import { SurrealValue } from '../value.js';
 import {
 	admit,
@@ -49,6 +50,7 @@ import {
 	type ProjectedCodec,
 	type Projection,
 	type RowCodec,
+	type RowCodecIn,
 	rowAt,
 	rowCodec,
 } from './row.js';
@@ -121,6 +123,38 @@ export type OperationOf<
 	T extends PureTable,
 	O extends 'create' | 'merge' | 'content',
 > = T extends { readonly [K in O]: infer C extends Codec } ? C : never;
+
+type Creatable = PureTable & { readonly create: RowCodecIn };
+type CreateKeys<T extends Creatable> = {
+	[K in keyof FieldsOf<T['create']>]: FieldsOf<T['create']>[K] extends {
+		readonly Type: never;
+	}
+		? never
+		: K;
+}[keyof FieldsOf<T['create']>] &
+	string;
+
+/** A closed subset of a generated Create codec. Bind it in a block and
+ * complete the record with transaction-local fields in `create().content()`.
+ * Each selected field retains its codec, optionality and refinements. */
+export const createInput = <T extends Creatable, const K extends CreateKeys<T>>(
+	table: T,
+	...keys: readonly [K, ...K[]]
+) => {
+	const fields = fieldsOf(table.create);
+	if (!fields || !keys.length || new Set(keys).size !== keys.length)
+		throw new RangeError(
+			'createInput needs distinct fields of a create schema',
+		);
+	const selected = Object.fromEntries(
+		keys.map((key) => {
+			if (!Object.hasOwn(fields, key))
+				throw new RangeError(`Unknown create field on ${table.name}`);
+			return [key, fields[key]];
+		}),
+	) as Pick<FieldsOf<T['create']>, K>;
+	return ExactInput(Schema.Struct(selected));
+};
 
 /** The top-level fields `S` sends that `Target` does not have. */
 type ExtraFields<S, Target> = S extends object

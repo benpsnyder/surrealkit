@@ -54,8 +54,21 @@ function snapshot(out, side) {
 	const rows = [];
 	for (const file of fs.readdirSync(out).sort()) {
 		const bytes = fs.readFileSync(join(out, file));
-		if (file !== 'manifest.ts' || side === 1) rows.push([file, sha(bytes)]);
-		else {
+		if (side === 1) rows.push([file, sha(bytes)]);
+		else if (file !== 'manifest.ts') {
+			// Only optional Create fields changed their codec in rc.9.
+			const normalized = bytes
+				.toString()
+				.replace(
+					/^export const [A-Za-z0-9_]+Create = Schema\.Struct[\s\S]*?^export type /gm,
+					(block) =>
+						block.replaceAll(
+							'Schema.optionalKey(',
+							'SurrealSchema.createKey(',
+						),
+				);
+			rows.push([file, sha(normalized)]);
+		} else {
 			// Only the emitter release and advertised SDK peer may change.
 			const normalized = bytes
 				.toString()

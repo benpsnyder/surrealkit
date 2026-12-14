@@ -185,12 +185,23 @@ const derivePresence = (
 	}
 };
 
-const wrap = (code: string, presence: Presence, pipeable?: boolean): string => {
+const wrap = (
+	code: string,
+	presence: Presence,
+	pipeable?: boolean,
+	operation?: Operation,
+): string => {
 	switch (presence) {
 		case 'required':
 			return code;
 		case 'optional':
-			return unarySchema('Schema.optionalKey', code, pipeable);
+			return unarySchema(
+				operation === 'create'
+					? 'SurrealSchema.createKey'
+					: 'Schema.optionalKey',
+				code,
+				pipeable,
+			);
 		case 'removable':
 		case 'resettable':
 			return unarySchema('Schema.optional', code, pipeable);
@@ -361,6 +372,7 @@ class TablePrinter {
 					this.field(child, operation, indent + 1, element),
 					presence,
 					this.options.pipeable,
+					operation,
 				),
 			]);
 		}
@@ -452,7 +464,14 @@ const varianceReason = (
 	const merge = perCode?.get('merge');
 	const others = [...(perCode?.entries() ?? [])]
 		.filter(([operation]) => operation !== 'merge')
-		.map(([, code]) => code);
+		.map(([operation, code]) =>
+			operation === 'create'
+				? code.replaceAll(
+						'SurrealSchema.createKey(',
+						'Schema.optionalKey(',
+					)
+				: code,
+		);
 	const othersAgree = others.every((code) => code === others[0]);
 	return merge !== undefined && othersAgree
 		? 'its children are partial in Merge'
@@ -683,7 +702,10 @@ export const printTable = (input: TableInput): string => {
 			const code = sharedKeys.has(field.key)
 				? `${fieldsName}${propertyAccess(field.key)}`
 				: (codes.get(field.key)?.get(operation) as string);
-			entries.push([field.key, wrap(code, p, options.pipeable)]);
+			entries.push([
+				field.key,
+				wrap(code, p, options.pipeable, operation),
+			]);
 		}
 		const partNames = parts.map((part) => `\`${part.name}\``);
 		const derived =

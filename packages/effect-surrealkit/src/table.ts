@@ -8,6 +8,7 @@
  * per operation, so refinements can rebuild every variant consistently.
  */
 import { Schema } from 'effect';
+import { createKey } from './row.js';
 
 /** An operation with its own generated schema. */
 export type Operation = 'select' | 'create' | 'merge' | 'content';
@@ -258,11 +259,13 @@ type NoExtraKeys<R, Allowed> = R & {
 };
 
 type Rewrap<Old, New> = New extends Schema.Top
-	? Old extends Schema.optional<Schema.Top>
-		? Schema.optional<New>
-		: Old extends Schema.optionalKey<Schema.Top>
-			? Schema.optionalKey<New>
-			: New
+	? Old extends ReturnType<typeof createKey<Schema.Top>>
+		? ReturnType<typeof createKey<New>>
+		: Old extends Schema.optional<Schema.Top>
+			? Schema.optional<New>
+			: Old extends Schema.optionalKey<Schema.Top>
+				? Schema.optionalKey<New>
+				: New
 	: never;
 
 type AsFields<F> = F extends Schema.Struct.Fields ? F : never;
@@ -337,7 +340,9 @@ const replaceInRow = (
 		fields[key] =
 			replacement === undefined || fieldPresence === undefined
 				? field
-				: withPresence(replacement, fieldPresence);
+				: operation === 'create' && fieldPresence === 'optional'
+					? createKey(replacement)
+					: withPresence(replacement, fieldPresence);
 	}
 	const rebuilt = Schema.Struct(fields);
 	return isStructWithRest(row)
