@@ -124,6 +124,11 @@ impl Selection {
 		&self.targets
 	}
 
+	/// Selected schemas before target filtering, for isolated suite databases.
+	pub fn modules(&self) -> &[Module] {
+		&self.modules
+	}
+
 	/// The selected modules that `target` accepts, honouring its `schemas` list.
 	pub fn modules_for(&self, target: &Target) -> Vec<Module> {
 		self.modules.iter().filter(|m| target.allows(m.name())).cloned().collect()

@@ -15,6 +15,7 @@ use rust_dotenv::dotenv::DotEnv;
 pub use types::{AssertionReport, CaseReport, RunReport, SchemaSource, SuiteReport, TestOpts};
 
 use crate::config::{AuthLevel, DbCfg, DbOverrides};
+use crate::constants::Layout;
 use crate::variables::TemplateVars;
 
 /// How [`run_test_to`] writes a run's report.
@@ -48,8 +49,22 @@ pub async fn run_test_to(
 	format: ReportFormat,
 	out: &mut (dyn io::Write + Send),
 ) -> Result<()> {
+	run_test_to_with_layouts(dotenv, opts, vars, overrides, None, format, out).await
+}
+
+/// Run suites using the project's resolved schema layouts, in dependency order.
+/// Library callers without a project selection keep the conventional default layout.
+pub async fn run_test_to_with_layouts(
+	dotenv: Option<&DotEnv>,
+	opts: TestOpts,
+	vars: TemplateVars,
+	overrides: &DbOverrides,
+	layouts: Option<Vec<Layout>>,
+	format: ReportFormat,
+	out: &mut (dyn io::Write + Send),
+) -> Result<()> {
 	let json_out = opts.json_out.clone();
-	let report = run_test_report(dotenv, opts, vars, overrides).await?;
+	let report = run_report(dotenv, opts, vars, overrides, layouts).await?;
 	match format {
 		ReportFormat::Human => report::print_human_report(out, &report)?,
 		ReportFormat::Json => {
@@ -79,6 +94,16 @@ pub async fn run_test_report(
 	vars: TemplateVars,
 	overrides: &DbOverrides,
 ) -> Result<RunReport> {
+	run_report(dotenv, opts, vars, overrides, None).await
+}
+
+async fn run_report(
+	dotenv: Option<&DotEnv>,
+	opts: TestOpts,
+	vars: TemplateVars,
+	overrides: &DbOverrides,
+	layouts: Option<Vec<Layout>>,
+) -> Result<RunReport> {
 	let cfg = DbCfg::from_env(dotenv, overrides)?;
 	if matches!(cfg.auth_level(), AuthLevel::Database) {
 		bail!(
@@ -106,9 +131,9 @@ pub async fn run_test_report(
 
 	let base_url = resolve_base_url(&opts, &loaded.global);
 	let timeout_ms = resolve_timeout_ms(&opts, &loaded.global);
-	let ctx =
-		runner::RunnerContext::new(cfg, opts.clone(), loaded.global, base_url, timeout_ms, vars);
-	ctx.run(suites).await
+	let layouts = layouts.unwrap_or_else(|| vec![Layout::default_module(cfg.folder())]);
+	let ctx = runner::RunnerContext::new(cfg, opts, loaded.global, base_url, timeout_ms, vars);
+	ctx.run(suites, layouts).await
 }
 
 fn resolve_base_url(opts: &TestOpts, global: &types::GlobalTestConfig) -> Option<String> {

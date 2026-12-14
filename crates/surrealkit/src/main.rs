@@ -20,7 +20,7 @@ use surrealkit::selection::{Selection, select_modules};
 use surrealkit::setup::force_setup;
 use surrealkit::sync::{self, SyncOpts};
 use surrealkit::templates::{self, InitOpts};
-use surrealkit::tester::{ReportFormat, TestOpts, run_test_to};
+use surrealkit::tester::{ReportFormat, TestOpts, run_test_to_with_layouts};
 use surrealkit::typegen::{TypegenOpts, run_typegen};
 use surrealkit::variables::{TemplateVars, build_project_vars, build_vars, parse_var_flag};
 
@@ -1260,7 +1260,14 @@ async fn run(args: Cli) -> Result<i32> {
 			} else {
 				ReportFormat::Human
 			};
-			run_test_to(
+			// Suites have their own disposable database. Use the same module order
+			// and path overrides as compile without redirecting to a project target.
+			let layouts = selection
+				.modules()
+				.iter()
+				.map(|module| project.layout_for(&folder, module))
+				.collect();
+			run_test_to_with_layouts(
 				env.as_ref(),
 				TestOpts {
 					suite,
@@ -1281,6 +1288,7 @@ async fn run(args: Cli) -> Result<i32> {
 				},
 				template_vars,
 				&overrides,
+				Some(layouts),
 				format,
 				&mut std::io::stdout(),
 			)

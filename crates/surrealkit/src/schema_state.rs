@@ -234,7 +234,12 @@ pub struct Operation {
 /// Create the on-disk directories a module needs (`schema/`, `rollouts/`,
 /// `snapshots/`).
 pub fn ensure_local_state_dirs_for(layout: &crate::constants::Layout) -> Result<()> {
-	for dir in [layout.schema_dir(), layout.rollouts_dir(), layout.state_dir()] {
+	// An explicit module path can select a single .surql file. The source
+	// collector has already read it, so only its state directories need creating.
+	let schema = layout.schema_dir();
+	let single_file = schema.extension().is_some_and(|ext| ext == "surql") && schema.is_file();
+	let source_dir = (!single_file).then_some(schema);
+	for dir in source_dir.into_iter().chain([layout.rollouts_dir(), layout.state_dir()]) {
 		fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
 	}
 	Ok(())

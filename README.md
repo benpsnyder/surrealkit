@@ -1116,6 +1116,14 @@ error: template variable 'SCHEMA_PREFIX' is not defined
 
 [Testing Example](https://github.com/surrealdb/surrealkit/blob/main/examples/testing/README.md)
 
+For synced suites, `test` follows the same schema selection as `compile`. It
+loads all declared modules by default, or the selected modules and their
+dependencies with `surrealkit --schema shop test`. The runner respects custom
+schema paths and `--no-deps`, checks every selected source directory before
+opening a suite, and reuses those files across parallel suites. Projects with
+no declared modules still use the default schema directory. Rollout replay
+only supports the default module.
+
 ```sh
 surrealkit test
 ```

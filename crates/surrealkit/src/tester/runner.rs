@@ -25,11 +25,62 @@ use super::types::{
 	PermissionAction, RunReport, SchemaSource, SuiteReport, TestOpts, effective_schema_source,
 };
 use crate::config::{AuthLevel, DbCfg};
+use crate::constants::Layout;
 use crate::core::create_surreal_client;
+use crate::schema_state::SchemaFile;
 use crate::seed;
 use crate::setup::run_setup;
 use crate::sync::{self, SyncOpts};
 use crate::variables::TemplateVars;
+
+/// Capture every module before opening a suite. A missing later dependency must
+/// not leave an earlier module applied or trigger a fallback to the default.
+fn collect_suite_sources(
+	folder: &str,
+	layouts: Vec<Layout>,
+) -> Result<Vec<(Layout, Vec<SchemaFile>)>> {
+	if layouts.is_empty() {
+		bail!("test requires at least one schema module");
+	}
+	layouts
+		.into_iter()
+		.map(|layout| {
+			if layout.folder() != folder {
+				bail!("test schema layout belongs to a different project folder");
+			}
+			let files = sync::collect_filesystem_schema_files(
+				folder,
+				&layout.schema_dir(),
+				layout.module(),
+				false,
+			)?;
+			Ok((layout, files))
+		})
+		.collect()
+}
+
+async fn sync_suite_sources(
+	db: &Surreal<Any>,
+	sources: &[(Layout, Vec<SchemaFile>)],
+	vars: &TemplateVars,
+) -> Result<()> {
+	for (layout, files) in sources {
+		let opts = SyncOpts {
+			fail_fast: true,
+			prune: true,
+			allow_shared_prune: true,
+			allow_empty_prune: false,
+			vars: vars.clone(),
+			folder: layout.folder().to_owned(),
+			module: layout.module().clone(),
+			..Default::default()
+		};
+		sync::run_sync_with_filesystem_sources(db, opts, layout, files)
+			.await
+			.with_context(|| format!("preparing schema module {:?}", layout.module().name()))?;
+	}
+	Ok(())
+}
 
 pub struct RunnerContext {
 	pub cfg: DbCfg,
@@ -38,6 +89,8 @@ pub struct RunnerContext {
 	pub base_url: Option<String>,
 	pub timeout_ms: u64,
 	pub vars: TemplateVars,
+	/// All suites, including parallel jobs, read the same validated source snapshot.
+	sources: Arc<[(Layout, Vec<SchemaFile>)]>,
 	run_id: String,
 	/// Set by Ctrl-C while an --exec run is in progress: stop, tear down, fail.
 	interrupted: Arc<AtomicBool>,
@@ -59,14 +112,33 @@ impl RunnerContext {
 			base_url,
 			timeout_ms,
 			vars,
+			sources: Arc::default(),
 			run_id: unique_run_id(),
 			interrupted: Arc::new(AtomicBool::new(false)),
 		}
 	}
 
-	pub async fn run(&self, suites: Vec<LoadedSuite>) -> Result<RunReport> {
+	pub async fn run(
+		mut self,
+		suites: Vec<LoadedSuite>,
+		layouts: Vec<Layout>,
+	) -> Result<RunReport> {
 		let started_at = OffsetDateTime::now_utc();
 		let run_start = Instant::now();
+		let jobs = self.jobs(suites);
+		if !self.opts.no_sync {
+			let replays = jobs.iter().any(|job| job.source == SchemaSource::Rollouts);
+			if replays && layouts.iter().any(|layout| !layout.module().is_default()) {
+				bail!(
+					"test rollout replay supports only the default module; select --schema-from sync for named schemas"
+				);
+			}
+			if jobs.iter().any(|job| job.source == SchemaSource::Sync)
+				|| (replays && self.global.rollouts.parity.unwrap_or(true))
+			{
+				self.sources = collect_suite_sources(self.cfg.folder(), layouts)?.into();
+			}
+		}
 
 		// With --exec, Ctrl-C must not kill the runner before it has stopped the command and
 		// removed the suite databases: take the signal and let the suites wind down.
@@ -81,7 +153,7 @@ impl RunnerContext {
 				}
 			})
 		});
-		let result = self.run_jobs(self.jobs(suites)).await;
+		let result = self.run_jobs(jobs).await;
 		if let Some(watcher) = watcher {
 			watcher.abort();
 		}
@@ -211,6 +283,7 @@ impl RunnerContext {
 			base_url: self.base_url.clone(),
 			timeout_ms: self.timeout_ms,
 			vars: self.vars.clone(),
+			sources: self.sources.clone(),
 			run_id: self.run_id.clone(),
 			interrupted: self.interrupted.clone(),
 		}
@@ -393,31 +466,7 @@ impl RunnerContext {
 	async fn build_schema(&self, db: &Surreal<Any>, source: SchemaSource) -> Result<()> {
 		match source {
 			SchemaSource::Sync | SchemaSource::Both => {
-				sync::run_sync(
-					db,
-					SyncOpts {
-						watch: false,
-						debounce_ms: 250,
-						dry_run: false,
-						fail_fast: true,
-						prune: true,
-						allow_shared_prune: true,
-						allow_empty_prune: false,
-						allow_all_statements: false,
-						vars: self.vars.clone(),
-						folder: self.cfg.folder().to_owned(),
-						module: crate::module::Module::default_module(),
-						typegen_ts_out: None,
-						typegen_ts_format: None,
-						typegen_json_out: None,
-						typegen_strict: false,
-						typegen_omit_generated_at: false,
-						typegen_schema_version: crate::typegen::SchemaVersion::V1,
-						typegen_emitters: Vec::new(),
-						typegen_acknowledge: Default::default(),
-					},
-				)
-				.await
+				sync_suite_sources(db, &self.sources, &self.vars).await
 			}
 			SchemaSource::Rollouts => {
 				let report = crate::rollout::run_up(
@@ -1490,8 +1539,80 @@ mod tests {
 
 	use super::super::actors::ActorSession;
 	use super::super::types::FixtureSpec;
-	use super::{apply_fixture, fixture_sql, slugify};
+	use super::{apply_fixture, collect_suite_sources, fixture_sql, slugify, sync_suite_sources};
+	use crate::constants::Layout;
+	use crate::module::Module;
+	use crate::project::ProjectConfig;
+	use crate::selection::select_modules;
 	use crate::variables::TemplateVars;
+
+	#[tokio::test]
+	async fn suite_sync_uses_selected_modules_in_order_and_reuses_the_checked_files()
+	-> anyhow::Result<()> {
+		let tmp = tempfile::tempdir()?;
+		let folder = tmp.path().to_string_lossy().into_owned();
+		let config = tmp.path().join("surrealkit.toml");
+		std::fs::write(
+			&config,
+			r#"
+[schema.base]
+path = "common/tables.surql"
+[schema.shop]
+depends_on = ["base"]
+[schema.unselected]
+path = "not-present"
+"#,
+		)?;
+		for (dir, name) in
+			[("schema", "unselected_default"), ("common", "item"), ("modules/shop/schema", "cart")]
+		{
+			let dir = tmp.path().join(dir);
+			std::fs::create_dir_all(&dir)?;
+			std::fs::write(dir.join("tables.surql"), format!("DEFINE TABLE {name} SCHEMAFULL;"))?;
+		}
+		std::fs::write(
+			tmp.path().join("common/unselected.surql"),
+			"DEFINE TABLE sibling SCHEMAFULL;",
+		)?;
+		let project = ProjectConfig::load(Some(&config))?;
+		let modules = select_modules(&project, &["shop".into()], false, false)?;
+		let layouts = modules.iter().map(|module| project.layout_for(&folder, module)).collect();
+		let sources = collect_suite_sources(&folder, layouts)?;
+		assert_eq!(
+			sources.iter().map(|(layout, _)| layout.module().name()).collect::<Vec<_>>(),
+			["base", "shop"]
+		);
+		std::fs::write(
+			tmp.path().join("common/tables.surql"),
+			"DEFINE TABLE after_preflight SCHEMAFULL;",
+		)?;
+		let db = crate::test_db::fresh("suite_modules").await;
+		sync_suite_sources(&db, &sources, &TemplateVars::default()).await?;
+		let mut response = db.query("INFO FOR DB;").await?.check()?;
+		let info: Option<serde_json::Value> = response.take(0)?;
+		let info = info.ok_or_else(|| anyhow::anyhow!("no database catalog returned"))?;
+		let tables = &info["tables"];
+		assert!(tables.get("item").is_some());
+		assert!(tables.get("cart").is_some());
+		assert!(tables.get("sibling").is_none());
+		assert!(tables.get("after_preflight").is_none());
+		assert!(tables.get("unselected_default").is_none());
+		Ok(())
+	}
+
+	#[test]
+	fn missing_module_never_falls_back_to_a_populated_default() -> anyhow::Result<()> {
+		let tmp = tempfile::tempdir()?;
+		let folder = tmp.path().to_string_lossy().into_owned();
+		std::fs::create_dir(tmp.path().join("schema"))?;
+		std::fs::write(tmp.path().join("schema/main.surql"), "DEFINE TABLE original SCHEMALESS;")?;
+		let default = Layout::default_module(&folder);
+		assert_eq!(collect_suite_sources(&folder, vec![default.clone()])?.len(), 1);
+		assert!(collect_suite_sources(&folder, vec![]).is_err());
+		let absent = Layout::new(&folder, Module::new("absent")?);
+		assert!(collect_suite_sources(&folder, vec![default, absent]).is_err());
+		Ok(())
+	}
 
 	#[test]
 	fn slugify_is_safe() {
