@@ -10,7 +10,7 @@ export const manifest = {
 	source: {
 		kind: "compile",
 		modules: ["default"],
-		surrealkit: "1.0.0-rc.7",
+		surrealkit: "1.0.0-rc.8",
 		engine: "4.0.2",
 		adapter: "structure-4.0",
 	},

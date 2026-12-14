@@ -28,14 +28,13 @@ Prebuilt binaries are published for:
 - **macOS**: `aarch64-apple-darwin` (Apple Silicon), `x86_64-apple-darwin` (Intel)
 - **Windows**: `x86_64-pc-windows-msvc`
 
-### Installing 1.0.0-rc.7
+### Installing 1.0.0-rc.8
 
-The methods above install the latest published release. 1.0.0-rc.7 is a tag
-only: it has no prebuilt binary, no image and no crates.io version, and the
-prebuilt release is an older commit. Build it from the tagged commit:
+The commands above install the published release. This fork provides rc.8 as a
+source tag. Once the tag is available, build the CLI with the pinned dependencies.
 
 ```sh
-cargo install --git https://github.com/benpsnyder/surrealkit --tag surrealkit-1.0.0-rc.7 --locked surrealkit
+cargo install --git https://github.com/benpsnyder/surrealkit --tag surrealkit-1.0.0-rc.8 --locked surrealkit
 surrealkit --version
 ```
 

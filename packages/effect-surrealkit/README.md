@@ -3968,13 +3968,12 @@ SURREAL_URL=http://127.0.0.1:8000/rpc SURREAL_TRANSPORT=http bun run test:skips 
 UPDATE_SKIPS=1 SURREAL_BIN=/usr/local/bin/surreal bun run test:skips # rewrites test/skips/binary-3.3.txt
 ```
 
-A test that races a write against a statement sends the write with
-`Engine.aside` (`test/engine.ts`), on a connection of its own, and fails when
-the write lands after the statement has ended. Over HTTP the SDK sends
-through `fetch`, and on Node 26.7.0 (undici 8.9.0) a request to an origin can
-wait until another request to it has been answered, so a write sent through
-the client under test may not be concurrent at all; Node 22 and 24 send it at
-once.
+The block concurrency tests start an independent WebSocket writer before
+submitting the statement, including when the statement uses HTTP. The test
+server must support both protocols. The embedded engine uses the same client
+for concurrent queries. Each test checks the incremented balance and the
+number of committed payments while the first request is still outstanding.
+That last check catches a response delayed after the server committed.
 
 The content mapper has a suite of its own, because it needs TypeScript 7.1
 and the package's type check stays on TypeScript 5.9. `test/mapper-fixtures`
