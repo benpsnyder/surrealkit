@@ -6,10 +6,10 @@ that turns a SurrealKit schema document v2 into typed Effect modules, and
 typed statements built from those modules.
 
 ```sh
-npm i github:benpsnyder/surrealkit#effect-surrealkit-1.0.0-rc.8 effect@4.1.7 github:benpsnyder/surrealdb.js#surrealdb-3.0.0-alpha.7
+npm i github:benpsnyder/surrealkit#effect-surrealkit-1.0.0-rc.9 effect@4.1.7 github:benpsnyder/surrealdb.js#surrealdb-3.0.0-alpha.10
 ```
 
-The peers are `effect` 4.1.7 or later and `surrealdb` 3.0.0-alpha.7 or later
+The peers are `effect` 4.1.7 or later and `surrealdb` 3.0.0-alpha.10 or later
 (and `@surrealdb/node` 4 for the test kit's embedded engine), and the package
 needs Node 22.21.1 or later where it runs on Node.
 
@@ -250,7 +250,7 @@ ranges stay server-side.
   are no longer supported or tested; CI tests Node 22.21.1 and 24. 22.21.1 is
   the first Node 22 release on which the `.surql` imports work without a flag
   (see [the content mapper](#importing-surql-files-the-content-mapper)).
-- The `surrealdb` peer is the 3.0 SDK, `^3.0.0-alpha.7`. The client uses
+- The `surrealdb` peer is the 3.0 SDK, `^3.0.0-alpha.10`. The client uses
   `isSurrealError` and `deliveryOf` to report request outcomes.
   `@surrealdb/node`, the optional peer of the test kit's
   embedded engine, is `^4.0.0`. The client and the test kit run on the 3.0
@@ -313,7 +313,7 @@ encode instead of reaching SurrealDB (see
 an `effect-surrealkit` that exports `EmptyObject`.
 
 `manifest.ts` records under `peers` the versions the generated code is
-written and tested against, `effect` 4.2.1 and `surrealdb` 3.0.0-alpha.7
+written and tested against, `effect` 4.2.1 and `surrealdb` 3.0.0-alpha.10
 (`PEER_VERSIONS` of `effect-surrealkit/emitter`); 1.0.0-rc.6 recorded
 `effect` 4.1.7, and 1.0.0-rc.4 still recorded 4.1.5 and 2.2.2. A project
 that compares its generated files byte for byte (`surrealkit compile
@@ -3091,6 +3091,62 @@ arrives within 30 seconds, the client returns `TransactionOutcomeUnknown`
 without cancelling or retrying the commit. The SDK may still complete it.
 Read the data back before deciding whether to run the body again.
 
+#### Sharing an SDK transaction
+
+A protocol-v1 statement can join a transaction in either direction. With
+SDK alpha.10 or later, use the Effect transaction handle directly when
+the application already owns the transaction.
+
+```ts
+import { Effect } from 'effect';
+import { Surreal } from 'surrealdb';
+import { runOnTransaction, withScopedTransaction } from 'effect-surrealkit/client';
+
+const openedBySdk = Surreal.use(db =>
+  db.withTransaction(tx =>
+    Effect.gen(function* () {
+      yield* runOnTransaction(tx, debit, { from, amount });
+      return yield* tx.execute(credit, { to, amount });
+    }),
+  ),
+);
+
+const openedByKit = withScopedTransaction(tx =>
+  Effect.gen(function* () {
+    yield* tx.execute(debit, { from, amount });
+    return yield* tx.execute(credit, { to, amount });
+  }),
+);
+```
+
+The second form uses the SDK service already in the Effect context. Its
+executor also accepts protocol-v1 statements from another library. Each
+statement retains the argument list of its binder, the services required
+by its hooks and its own result and error types. The executor has no
+session selection or transaction controls. Both examples need
+`Capability.Transactions`, which an HTTP layer cannot supply.
+
+Pass an original Effect transaction handle to `runOnTransaction`. For
+the Promise API, use the handle’s `tx.execute(debit, [{ from, amount }])`.
+A write whose decoder fails within a transaction is still provisional.
+The error is `StatementDecodeError` with `committed: false`. Propagate it
+to cancel the transaction. The same acknowledged write on a standalone
+session reports `StatementWriteOutcomeError`.
+
+Only the opener can schedule retries. Pass the SDK’s `retryConflicts`
+option to `withScopedTransaction`. Retrying repeats the whole body,
+including any work outside the database. A conflict constructed by the
+body or carried from another attempt cannot authorize replay.
+`SurrealTransactionOutcomeUnknownError` means the SDK sent the commit
+without receiving an acknowledgement. Read back the affected data on an
+independent session before deciding how to proceed.
+
+For these two executors, `timed` returns one `transaction.execute` entry
+per successful statement. Its wait covers the whole SDK execution, including
+binding and decoding. The SDK does not expose separate phase clocks here.
+Timings omit statement names, query text, parameters and answers. A failed
+operation may have reached the server even if it produced no timing entry.
+
 #### Bulk writes
 
 Pass an iterable or an Effect `Stream` for a statement's list binding.
@@ -3332,7 +3388,7 @@ record IDs, and nested lists and objects.
 
 | Capability | 4.0.2 embedded | 4.0.2 WebSocket | 4.0.2 HTTP | 3.3.5 WebSocket | 3.3.5 HTTP | 3.3.4 WebSocket | 3.3.4 HTTP |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| JavaScript SDK | 3.0.0-alpha.7 | 3.0.0-alpha.7 | 3.0.0-alpha.7 | 3.0.0-alpha.7 | 3.0.0-alpha.7 | 3.0.0-alpha.7 | 3.0.0-alpha.7 |
+| JavaScript SDK | 3.0.0-alpha.10 | 3.0.0-alpha.10 | 3.0.0-alpha.10 | 3.0.0-alpha.10 | 3.0.0-alpha.10 | 3.0.0-alpha.10 | 3.0.0-alpha.10 |
 | `run` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `transaction` | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only | 1 request, client timing only |
 | `pipeline`, each statement | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing | 1 request, server timing |
