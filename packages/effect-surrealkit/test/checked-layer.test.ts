@@ -300,6 +300,10 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 	try {
 		const { db, namespace, version } = engine;
 		await db.query(read('schema.surql'));
+		// A synced database contains bookkeeping tables absent from compilation.
+		await db.query(
+			'DEFINE TABLE __entity SCHEMAFULL; DEFINE TABLE __rollout SCHEMAFULL; DEFINE TABLE __seed SCHEMAFULL;',
+		);
 		const scope = {
 			...document,
 			provenance: {
@@ -386,6 +390,7 @@ it('uses the supplied session and the Kit client Layer, with only INFO calls and
 		// original definition must make the check pass again before the next.
 		await db.query('DELETE pair');
 		for (const [change, restore] of [
+			['DEFINE TABLE extra SCHEMAFULL', 'REMOVE TABLE extra'],
 			[
 				'DEFINE FIELD extra ON ticket TYPE option<string>',
 				'REMOVE FIELD extra ON ticket',

@@ -173,7 +173,12 @@ const checkCatalog = (
 		)
 			return yield* Effect.fail(changed('catalog'));
 		const listed = yield* read(db, 'INFO FOR DB;', dbText);
-		if (Object.keys(listed.tables).length !== doc.tables.length)
+		// Mirror is_surrealkit_metadata in the v2 compiler. A sync adds its
+		// own bookkeeping to the live database outside the application schema.
+		const tables = Object.keys(listed.tables).filter(
+			(name) => !name.startsWith('__'),
+		);
+		if (tables.length !== doc.tables.length)
 			return yield* Effect.fail(changed('catalog'));
 		const structures = new Map<string, typeof tableStructure.Type>();
 		for (const table of doc.tables) {

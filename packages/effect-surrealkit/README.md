@@ -185,7 +185,8 @@ document or a saved manifest alone cannot attest to the running database.
 contract or live catalog. `StoreMetadataUnavailable` identifies evidence the
 session could not establish, including unreadable metadata. Both stop Layer
 construction. The checks compare the full table and function set, including
-live field declarations, key shapes, events and indexes. Use an independently
+live field declarations, key shapes, events and indexes. Like the v2 compiler,
+the comparison reserves tables starting with `__` for Kit metadata. Use an independently
 reviewed snapshot for the same engine patch. A later migration requires a new
 check. The current CLI requires 4.0 or later for introspection.
 
