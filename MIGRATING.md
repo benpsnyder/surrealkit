@@ -746,6 +746,14 @@ build uses SDK alpha.12 and Effect 4.2.1. The existing peer minimums
 remain in force. Keep the earlier generated modules and lockfile together
 for a return to rc.10.
 
+Check that the embedded engine and client resolve the same SDK and
+Effect installations. After an in-place upgrade, a nested copy under
+`@surrealdb/node` can still resolve the old SDK even though the top-level
+version is correct. Native values can then print identically but fail
+class checks. Run `bun run test -- test/peer-versions.test.ts` in
+`packages/effect-surrealkit`. If the two paths differ, verify the lockfile
+in a clean install before changing application codecs.
+
 A decoder which finishes synchronously now returns its result without
 setting up a separate finalizer for every successful row. Decode timing
 includes the synchronous parser work. Suspended decoders still run in

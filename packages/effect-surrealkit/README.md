@@ -9,6 +9,11 @@ typed statements built from those modules.
 npm i github:benpsnyder/surrealkit#effect-surrealkit-1.0.0-rc.11 effect@4.1.7 github:benpsnyder/surrealdb.js#surrealdb-3.0.0-alpha.12
 ```
 
+Use a single SDK and Effect installation with the embedded Node engine.
+The [peer check](test/peer-versions.test.ts) compares resolution from the
+engine and from the client. A stale nested dependency can otherwise make
+a record ID fail a class check while it still prints the expected value.
+
 To reproduce the large-page comparison, build the package and run
 `node scripts/bench-stream-page.mjs` from this folder using Node 26.
 Pass the path to a second built package root to compare two implementations
