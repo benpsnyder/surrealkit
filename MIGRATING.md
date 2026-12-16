@@ -773,6 +773,19 @@ For Git installs that run `prepare` and builds with tsup 9, use Node
 22.21.1 or later on 22.x, 24.11.0 or later on 24.x, or 26 or later.
 Built packages still require Node 22.21.1 or later on Node.
 
+Review authored blocks that run inside `client.transaction` or
+`pipeline` with `each: 'transaction'`. On SurrealDB 3.3.5 a nested
+`RETURN` can finish the transaction while later writes are still
+pending. The earlier writes can commit. For a branch value write
+`IF $ready { 1 } ELSE { 0 }`. Use `THROW` to reject the transaction.
+
+The client now rejects a detected early exit with `StatementScopeError`
+before dispatch, including on 4.x. It checks both branches without
+evaluating their conditions. A final value and a write output clause
+such as `UPDATE item:one SET n = 1 RETURN AFTER` remain valid. If a
+past call reported fewer results than expected, check the stored
+records before deciding whether to repeat a write.
+
 ## Opting into multiple schema modules
 
 Adopting modules is additive. Your existing schema stays in the default module

@@ -2983,6 +2983,24 @@ Read back the receipt or record before deciding to replay. This outcome does
 not prove that a row changed: permissions and conditional writes can yield
 empty results.
 
+#### Returning a value inside a batch
+
+Keep a branch’s value as its final expression. For example, use
+`IF $ready { 1 } ELSE { 0 }` when more work follows. On SurrealDB
+3.3.5, `IF $ready { RETURN 1 }` can end the transaction and commit
+only the earlier writes. On 4.0.2 the same branch leaves the later
+statements reachable.
+
+For portability, `client.transaction` and a pipeline with
+`each: 'transaction'` reject a possible early branch return with
+`StatementScopeError` before sending on either version. The check
+uses the authored text, so even an untaken branch can trigger it.
+Each wrapped pipeline member has its own transaction. A final
+`RETURN` in one member may precede the next member. A write’s
+`RETURN AFTER` clause also remains valid. Use `THROW` for a failure
+that should roll back the transaction. This scope check supplements
+testing the actual query on every supported engine.
+
 #### Several statements in one request: pipelines
 
 `pipeline` sends statements paired with their inputs by `bind` in one
