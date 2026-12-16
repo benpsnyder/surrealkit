@@ -41,6 +41,18 @@ const functionBody = (tokens: readonly Token[], i: number) => {
 	return undefined;
 };
 
+// Record-backed SELECT can exit a transaction. Conservatively check nested
+// returns in every SELECT regardless of its data source.
+const queryScopes = new Set([
+	'DEFINE',
+	'CREATE',
+	'INSERT',
+	'UPDATE',
+	'UPSERT',
+	'DELETE',
+	'RELATE',
+]);
+
 const branchReturns = (
 	tokens: readonly Token[],
 	first: number,
@@ -49,13 +61,8 @@ const branchReturns = (
 	let start = first;
 	while (punct(tokens[start], '(')) start++;
 	if (word(tokens[start]) === 'RETURN') return true;
-	if (
-		!punct(tokens[start], '{') &&
-		!punct(tokens[start], '[') &&
-		word(tokens[start]) !== 'IF' &&
-		word(tokens[start]) !== 'FOR'
-	)
-		return false;
+	// A branch can occur inside arithmetic, a cast, a call or a typed LET.
+	if (queryScopes.has(word(tokens[first]))) return false;
 	for (let i = start; i < end; i++) {
 		const previous = tokens[i - 1];
 		const body = functionBody(tokens, i);
@@ -63,7 +70,11 @@ const branchReturns = (
 			i = closingOf(tokens, body);
 			continue;
 		}
-		if (word(tokens[i]) === 'LET' && tokens[i + 1]?.kind === 'param') {
+		if (
+			i !== first &&
+			word(tokens[i]) === 'LET' &&
+			tokens[i + 1]?.kind === 'param'
+		) {
 			i = localEnd(tokens, i + 2, end);
 			continue;
 		}

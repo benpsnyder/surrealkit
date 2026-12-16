@@ -262,6 +262,18 @@ describe('pipeline result boundaries', () => {
 			);
 		for (const branch of [
 			'IF true { RETURN 1 }',
+			'1 + (IF true { RETURN 1 })',
+			'LET $a: int = IF true { RETURN 1 }',
+			'LET $a = 1 + (IF true { RETURN 1 })',
+			'<int>(IF true { RETURN 1 })',
+			'math::abs((IF true { RETURN 1 }))',
+			'array::len([IF true { RETURN 1 }])',
+			'SELECT VALUE (IF true { RETURN 1 }) FROM [1]',
+			'SELECT n, (IF true { RETURN 1 }) AS val FROM probe:counter',
+			'(SELECT n, (IF true { RETURN 1 }) AS val FROM probe:counter)',
+			'SELECT n FROM probe:counter WHERE (IF true { RETURN true })',
+			'LET $a = SELECT VALUE (IF true { RETURN 1 }) FROM probe:counter',
+			'IF true { 2 + (IF true { RETURN 1 }) }',
 			'LET $a = [IF true { RETURN 1 }]',
 			'LET $a = { a: IF true { RETURN 1 } }',
 			'LET $a = [0, { a: 1, b: [IF true { RETURN 1 }] }]',
@@ -302,6 +314,13 @@ describe('pipeline result boundaries', () => {
 			),
 		).toBeInstanceOf(StatementScopeError);
 		expect(client.calls).toHaveLength(0);
+		const update = 'UPDATE a SET n = IF true { RETURN 1 } RETURN VALUE n';
+		expect(
+			await run(client.transaction([authored(update), bind(last)])),
+		).toEqual([1, true]);
+		expect(
+			await run(client.transaction([authored(update + '; 2;', 2)])),
+		).toEqual([1]);
 		const terminal = [
 			authored('IF true { RETURN 1 };'),
 			bind(last),

@@ -2995,6 +2995,10 @@ For portability, `client.transaction` and a pipeline with
 `each: 'transaction'` reject a possible early branch return with
 `StatementScopeError` before sending on either version. The check
 uses the authored text, so even an untaken branch can trigger it.
+The same rule applies in an arithmetic expression, a function argument,
+a `SELECT` projection or a filter. In 3.3.5 the effect of returning
+inside a projection can depend on the input records. Prefer a branch
+value even if a test over a literal list happened to pass.
 Each wrapped pipeline member has its own transaction. A final
 `RETURN` in one member may precede the next member. A write’s
 `RETURN AFTER` clause also remains valid. Use `THROW` for a failure
