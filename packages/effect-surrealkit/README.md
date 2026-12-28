@@ -104,6 +104,7 @@ file (`--config emit.json`):
 | `datetime` | `"sdk"` (default) or `"effect-datetime"` (millisecond, lossy) |
 | `fields` | Per field, keyed `table.path` (`person.age`, `person.address.city`, `person.tags.*`): `int`, `datetime`, and presence overrides per operation. `table.id` sets the profile of a record id's key, and a function's name (`fn::double`) that of its arguments and result. An entry that names nothing in the document is an error (see below) |
 | `acknowledge` | `{ "<error code>": "<reason>" }`: error diagnostics generation may proceed past |
+| `exceptions` | `[{ "field": "team.meta", "type": "object", "reason": "…" }, { "field": "team.code", "rule": "…", "reason": "…" }]`: the fields without an exact type and the rules outside the grammar that generation may proceed past (see [Nothing is lost in silence](#nothing-is-lost-in-silence)) |
 | `names` | PascalCase names for tables whose default names collide |
 | `patch` | Also emit `<Table>Patch` JSON Patch unions (not yet qualified against an engine) |
 | `layer` | Emit a checked store Layer in `_layer.ts`. Enable in JSON or with `--layer`. Defaults to false. |
@@ -132,6 +133,9 @@ emitter's own fixed formatting. Writes are atomic per file, unchanged files are
 not touched, and generated files no longer produced are removed (files without
 the generated header are never touched). `--check` writes nothing and exits 1
 when the directory is missing, edited, out of date or has stale files.
+`--report` writes nothing either: it prints how many fields have an exact
+type, which rules the codecs ask, which only the engine asks and why, the
+exceptions, and everything that would stop a generation.
 
 An entry of `fields` has to name something: a declared field or one of its
 parents, a record id (`table.id`) or a function. One that names nothing, a
@@ -304,11 +308,58 @@ their ids, and an unnamed tuple key is generated as before.
 on the engine what this rests on: the shape of `components` in `INFO …
 STRUCTURE`, and that `SELECT *` and every write return the parts.
 
-Recognised assertions become client-side checks where the check is exact:
-literal membership narrows the type, int and float ranges become
-`isGreaterThan…`/`isLessThan…`, and `string::len` / `array::len` become
-code-point and array length checks. `string::is_email`, decimal and duration
-ranges stay server-side.
+### Nothing is lost in silence
+
+**Every field has an exact type.** `any`, an `object` that declares no
+fields, `object FLEXIBLE`, an `array` without an element type, a field
+without TYPE and a kind the emitter does not know stop the generation. The
+error names the field and what to write instead.
+
+**Every ASSERT is in the codec, or in a list.** An ASSERT is taken apart at
+its top-level `AND`s, and each part goes to one of three places:
+
+- *The check of the field* (`PersonFields.name`), when it reads only the
+  value. It is then in every schema the field is in, Merge and the JSON world
+  included.
+- *A check of the row*, when it reads other fields, an id or something the
+  engine supplies. It is on the selected row, on the visible row when
+  permissions can hide none of the fields it reads, and on Create and Content
+  when the write holds all it reads. A Merge holds a part of a row, so it has
+  none. `pick` and a `refine` that rebuilds the struct from its fields leave
+  row checks behind; `replaceField` keeps them, and a check whose field now
+  holds another kind refuses the row.
+- *`EngineOnly`*, a generated list of `{ table, field, rule, reason, on }`,
+  when only the engine can answer: the rule reads `$before`, `$auth`, other
+  rows, the clock or chance, or calls a function the codec has no twin of.
+  `on: "create"` marks a rule the codec asks of a stored row and not of a
+  CREATE.
+
+A rule the codec could ask if it were written another way stops the
+generation, with the reason. The grammar has the literals of SurrealQL,
+`$value`, `$this`, fields by name, `.key`, `[n]`, `[WHERE …]`; `= != < <= > >=
+INSIDE CONTAINS`, `AND OR ! ??`, `+ - *`, `IF … ELSE`, `<string>`;
+`string::len trim matches concat contains starts_with ends_with`, `array::len
+distinct all any`, `math::sum` of ints, `record::id`; and the schema's own
+functions of one `RETURN`. Each answers as SurrealDB 4.0.2 does, also where
+JavaScript differs: which characters are whitespace, length in code points,
+the dot of a pattern, the order of strings, NaN, and an expression that
+errors, which refuses the write. A pattern may not use `\d`, `\w`, `\s` or an
+inline flag, which the two languages read differently: write `[0-9]`.
+
+**Sleeping rules.** The engine does not run the ASSERT of an `option<…>`
+field that has no value. A rule there that says something about the missing
+value (`$value != NONE OR closed = NONE`), or that it never changes
+(`$before = NONE OR $value = $before`), never does its work when the value is
+left out or taken away, and stops the generation. The error says where to
+write it.
+
+A schema that is not ready names what it knows in `exceptions`, one entry for
+each field or rule, with a reason. An entry that names nothing any more is an
+error, so the list only gets shorter. `SCHEMALESS` tables are not stopped:
+`--report` lists them.
+
+`compareRules` of [`effect-surrealkit/testing`](#testing) asks the engine and
+the codecs the same values, at the limits of each rule.
 
 ### What changes for existing users' requirements
 
@@ -330,6 +381,12 @@ ranges stay server-side.
 
 Regenerating with this version changes the schemas of some fields, adds to
 the output and tightens one schema. Every existing export keeps its name.
+
+A schema with a field without an exact type, a sleeping rule or a rule
+outside the grammar no longer generates until it is changed or named in
+`exceptions` ([Nothing is lost in silence](#nothing-is-lost-in-silence)).
+Rules that were left out before are checks now, so a codec refuses values
+that only the engine refused.
 
 The schemas change for schemas that use these kinds (see
 [Interpretation notes](#interpretation-notes) and the kinds table under
@@ -4033,6 +4090,7 @@ const test = Effect.gen(function* () {
 | `loadSchema(text)` | Runs more schema text in the `TestDatabase`. |
 | `recordUser({ access, variables? })` | Signs a new record user up through a `DEFINE ACCESS … TYPE RECORD` and returns `{ session, client }`, a client running as that session, closed with the scope: what a restricted session sees, row and field permissions included. |
 | `schemaDrift(store)` | The differences between what a store registry declares and what the `TestDatabase` defines, as a list (empty for a match): a declared table that is missing or of another kind, a relation whose `ENFORCED` flag or endpoint tables differ, a record id whose named parts differ from the descriptor's `idParts` (kind `id-parts`; SurrealDB 4.0 lists them as the `id` field's `components`), and a declared index that is missing, of another kind or over other fields. It reads `INFO FOR DB STRUCTURE` and `INFO FOR TABLE … STRUCTURE`, which SurrealDB 3.3 and 4.0 answer alike for everything but those parts. |
+| `compareRules({ document, options, store, rows?, cases? })` | Asks the engine and the generated codecs every rule of the store about the same values, which lie at the limits each rule is written with, and gives for each field how many the engine took and refused and every value the two do not agree about. `ruleProblems(compared)` lists what is wrong, a rule included that every value passed or none did: give `rows` for it. The `TestDatabase` holds the store's schema; a scratch table is used and removed. The embedded engine cannot run a rule with a closure, and that is listed too. |
 | `expectIndex(statement, input, index)`, `expectNoIndex(…)` | Succeed when the engine's plan of a `SELECT` does (does not) read `index`; otherwise an `IndexExpectationError` naming the indexes it does read. `explain(statement, input)` returns the plan, its `indexes` and its `keyRanges`. |
 | `expectKeyRange(statement, input, table)` | Succeeds when the engine's plan of a `SELECT` reads `table` by a range of its record ids, which SurrealDB 4.0 does for a condition on the leading named parts of a record id; otherwise a `KeyRangeExpectationError` whose `sources` name what the plan reads rows from. `keyRangesOf(plan)` lists the key ranges of a plan. The plan names it reads are those of SurrealDB 4.0.1. |
 | `fake(script)`, `fakeLayer(script)` | A client without an engine. It answers each statement by name with a value, a scripted reply, or a function of its encoded bindings. `calls` records requests and lifecycle operations. |
