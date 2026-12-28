@@ -29,12 +29,15 @@ import {
 	type Ast,
 	type CompiledRule,
 	compileRule,
+	leaves,
+	looksAtAbsence,
 	Outside,
 	parseRule,
 	portablePattern,
 	type Read,
 	type RuleScope,
 	ruleText,
+	type Sleep,
 	sleeping,
 	splitRule,
 	unguarded,
@@ -42,9 +45,14 @@ import {
 import {
 	type FieldNode,
 	infoOf,
+	isEndpoint,
+	marksIn,
 	namedChildren,
+	nodesOn,
 	TablePrinter,
 } from './tables.js';
+
+type Write = 'create' | 'content';
 
 /** One part of an ASSERT, and who asks it. */
 export interface PlannedRule {
@@ -66,8 +74,15 @@ export interface PlannedRule {
 	>;
 	/** Every field a `row` rule reads is always there for a reader. */
 	readonly visible: boolean;
-	/** Why the engine asks it: always, or on writes only. */
+	/** Why no codec asks it. */
 	readonly reason?: string;
+	/** Why the codec of a write does not ask it, or not always. */
+	readonly unasked?: Readonly<Partial<Record<Write, string>>>;
+	/**
+	 * The check of a `field` rule is that of the stored value: the engine
+	 * computes the value of a write before it asks.
+	 */
+	readonly stored?: true;
 	readonly ast?: Ast;
 	/** Every field a rule of a codec reads. */
 	readonly reads?: ReadonlyArray<Read>;
@@ -106,8 +121,13 @@ export const TYPE_TABLE = 'DEFINE TYPE';
 export interface UsedException {
 	readonly field: string;
 	readonly what: string;
+	/** What a rule is excused of. */
+	readonly problem?: RuleProblem;
 	readonly reason: string;
 }
+
+/** Why a rule stops the generation: it sleeps, or the codec cannot ask it. */
+export type RuleProblem = Sleep | 'grammar';
 
 export interface DocumentPlan {
 	/** Every named type, each after the types it uses. */
@@ -124,7 +144,11 @@ export interface Problem {
 	/** The exception that would let it through; a stale one has none. */
 	readonly exception?:
 		| { readonly field: string; readonly type: string }
-		| { readonly field: string; readonly rule: string };
+		| {
+				readonly field: string;
+				readonly rule: string;
+				readonly problem: RuleProblem;
+		  };
 }
 
 const objectOf = (children: ReadonlyArray<FieldNode>): Kind => ({
@@ -153,9 +177,10 @@ const kindOf = (node: FieldNode): Kind => {
 					? objectOf(children)
 					: kind;
 			case 'array':
+			case 'set':
 				return element !== undefined &&
 					(kind.item.kind === 'any' || element.children.size > 0)
-					? { ...kind, item: kindOf(element) }
+					? { ...kind, item: elementKind(element) }
 					: kind;
 			case 'union':
 				return { ...kind, variants: kind.variants.map(fill) };
@@ -167,6 +192,12 @@ const kindOf = (node: FieldNode): Kind => {
 	};
 	return fill(info.kind ?? { kind: 'any' });
 };
+
+/** The kind of an element from its own field, which may let it be missing. */
+const elementKind = (element: FieldNode): Kind =>
+	infoOf(element).optional
+		? { kind: 'option', item: kindOf(element) }
+		: kindOf(element);
 
 const rowKind = (table: Table, printer: TablePrinter): Kind => {
 	const relation = table.type.kind === 'relation' ? table.type : undefined;
@@ -319,7 +350,7 @@ const inexactOf = (table: Table, printer: TablePrinter): InexactField[] => {
 const excused = (reason: string | undefined, error: Outside): string =>
 	reason === undefined
 		? `it is outside the grammar: ${error.reason}`
-		: `named as an exception: ${reason}`;
+		: `it is outside the grammar: ${error.reason} (named as an exception: ${reason})`;
 
 const json = (value: unknown): string => JSON.stringify(value);
 
@@ -381,30 +412,49 @@ const namedCheck = (
 			: undefined;
 };
 
-/** Where the check of a field is printed with the field, not lost with a parent. */
-const printed = (root: FieldNode, path: ReadonlyArray<string>): boolean => {
-	let node: FieldNode | undefined = root;
-	for (const key of path.slice(0, -1)) {
-		node = node.children.get(key);
-		if (node === undefined) return false;
-		const next = path[node.path.length] as string;
-		const kinds = heldKinds(node);
-		if (next === '*' ? !kinds.has('array') : !kinds.has('object'))
-			return false;
-	}
-	return true;
-};
-/** `array`, `set` or `object` where the printer descends into the children. */
-const heldKinds = (node: FieldNode): ReadonlySet<string> => {
-	const info = infoOf(node);
-	if (info.kind === undefined) return new Set(['object']);
-	const words = (kind: Kind): string[] =>
-		kind.kind === 'union'
-			? kind.variants.flatMap(words)
-			: kind.kind === 'option'
-				? words(kind.item)
-				: [kind.kind === 'set' ? 'array' : kind.kind];
-	return new Set(words(info.kind));
+/**
+ * The fields with an ASSERT whose own schema stands in the printed module, by
+ * printing it: a parent such as `{ name: string }` prints itself, and what
+ * its child prints is dropped.
+ */
+const printedFields = (
+	table: Table,
+	document: SchemaDocument,
+	options: EmitterOptions,
+): ReadonlySet<string> => {
+	const rules = table.fields
+		.filter((field) => field.assert !== undefined)
+		.map(
+			({ path }): PlannedRule => ({
+				table: table.name,
+				path,
+				text: '',
+				place: 'field',
+				writes: {},
+				visible: true,
+			}),
+		);
+	const seen = (['native', 'json'] as const).map((world) => {
+		const printer = new TablePrinter(
+			table,
+			new ModuleScope(new IdRegistry(document, options.names ?? {}), []),
+			options,
+			world,
+			false,
+			{ rules, inexact: [] },
+		);
+		return marksIn(
+			printer
+				.topLevel()
+				.map((node) => printer.field(node, 'select', 1, false))
+				.join('\n'),
+		);
+	});
+	return new Set(
+		rules.flatMap(({ path }, i) =>
+			seen.every((marks) => marks.has(i)) ? [path.join('\0')] : [],
+		),
+	);
 };
 
 const descendants = (node: FieldNode): FieldNode[] =>
@@ -417,13 +467,28 @@ const computesValue = (field: Field | undefined): boolean =>
 	field !== undefined &&
 	(field.value !== undefined || field.computed !== undefined);
 
+/** The first field on the way to a path that the engine computes itself. */
+const computedOn = (
+	root: FieldNode,
+	path: ReadonlyArray<string>,
+): FieldNode | undefined =>
+	nodesOn(root, path).find(({ field }) => computesValue(field));
+
+const computedReason = (node: FieldNode): string =>
+	`the engine computes \`${node.path.join('.')}\` before it asks`;
+
+/** The engine gives a field its DEFAULT in this write when it is left out. */
+const fillsIn = (field: Field, operation: Write): boolean =>
+	field.default !== undefined &&
+	(operation === 'create' || field.default.mode === 'always');
+
 /**
  * How a write that has the fields `reads` can be asked a rule: the paths the
  * engine fills in when the write leaves them out, or why it cannot be asked.
  */
 const askedOn = (
 	printer: TablePrinter,
-	operation: 'create' | 'content',
+	operation: Write,
 	own: ReadonlyArray<string>,
 	reads: ReadonlyArray<Read>,
 	readsId: boolean,
@@ -433,23 +498,26 @@ const askedOn = (
 	for (const { path, whole } of [...reads, { path: own, whole: false }]) {
 		let node: FieldNode | undefined = printer.root;
 		const name = path.join('.');
-		if (path.length > 0 && !printer.root.children.has(path[0] as string))
-			// The parts of an id and the ends of a relation; a field that is
-			// not declared is NONE in a write as in a row.
-			return `the engine gives \`${path[0]}\``;
+		const first = path[0];
+		if (first !== undefined && isEndpoint(printer.table, first))
+			return `a write has \`${first}\` beside its fields, not in them`;
+		if (first !== undefined && !printer.root.children.has(first))
+			return keyParts(printer.table)?.some((part) => part.name === first)
+				? `the engine gives \`${first}\``
+				: `\`${first}\` is not declared`;
+		const computed = computedOn(printer.root, path);
+		if (computed !== undefined) return computedReason(computed);
 		for (const key of path) {
 			node = node.children.get(key);
 			if (node === undefined) break;
 			const { field } = node;
 			if (field === undefined) continue;
-			if (computesValue(field))
-				return `the engine computes \`${node.path.join('.')}\` before it asks`;
 			if (
 				key !== '*' &&
 				printer.presence(node, operation, false) === 'excluded'
 			)
 				return `\`${node.path.join('.')}\` is not in the write`;
-			if (field.default !== undefined && path !== own) {
+			if (fillsIn(field, operation) && path !== own) {
 				if (node.path.includes('*'))
 					return `the engine may supply \`${node.path.join('.')}\``;
 				supplied.set(node.path.join('\0'), node.path);
@@ -467,7 +535,8 @@ const askedOn = (
 			whole &&
 			descendants(node).some(
 				({ field }) =>
-					field?.default !== undefined || computesValue(field),
+					field !== undefined &&
+					(fillsIn(field, operation) || computesValue(field)),
 			)
 		)
 			return `the engine may supply a part of \`${name}\``;
@@ -502,7 +571,9 @@ const planTable = (
 
 	const types = typesOf(document);
 	const functions = functionsOf(document);
-	const row = expandKind(rowKind(table, printer), types);
+	const declaredRow = rowKind(table, printer);
+	const row = expandKind(declaredRow, types);
+	const printed = printedFields(table, document, options);
 	const coarseTime =
 		options.datetime === 'effect-datetime' ||
 		Object.entries(options.fields ?? {}).some(
@@ -542,16 +613,37 @@ const planTable = (
 				...(ast !== undefined && { ast }),
 			});
 		};
-		// What stops the generation: an exception must name exactly this rule.
-		const refuse = (text: string, why: string): string | undefined => {
-			const reason = excepted.rule(name, text);
+		// What stops the generation: an exception must name exactly this
+		// rule, and exactly this problem of it.
+		const refuse = (
+			text: string,
+			problem: RuleProblem,
+			why: string,
+		): string | undefined => {
+			const reason = excepted.rule(name, text, problem);
 			if (reason === undefined)
 				problems.push({
-					message: `${name}: ${why}. Or name it: { field: ${json(name)}, rule: ${json(text)}, reason: "…" }`,
-					exception: { field: name, rule: text },
+					message: `${name}: ${why}. Or name it: { field: ${json(name)}, rule: ${json(text)}, problem: ${json(problem)}, reason: "…" }`,
+					exception: { field: name, rule: text, problem },
 				});
 			return reason;
 		};
+		// Whenever one of these has no value the engine does not run the rule.
+		const missing = nodesOn(printer.root, node.path).filter(
+			({ field: on }) => on?.optional || on?.kind?.kind === 'any',
+		);
+		const absent = {
+			own:
+				missing.length === 0
+					? []
+					: [...missing.map((n) => n.path), node.path],
+			functions,
+		};
+		/** A reason, with what only the text of the rule shows. */
+		const orAsleep = (rule: string | Ast, reason: string): string =>
+			missing.length > 0 && looksAtAbsence(rule, absent)
+				? `${reason}; and it looks at a missing value, for which the engine does not run it`
+				: reason;
 
 		let ast: Ast;
 		try {
@@ -559,42 +651,66 @@ const planTable = (
 		} catch (error) {
 			if (!(error instanceof Outside)) throw error;
 			if (error.nature === 'engine') {
-				engineOnly(assert.expr, error.reason);
+				engineOnly(assert.expr, orAsleep(assert.expr, error.reason));
 				return;
 			}
 			const reason = refuse(
 				assert.expr,
+				'grammar',
 				`the rule \`${assert.expr}\` is outside the grammar: ${error.reason}`,
 			);
 			engineOnly(assert.expr, excused(reason, error));
 			return;
 		}
 		const parts = splitRule(ast);
-		if (field.optional || field.kind?.kind === 'any') {
+		// An element is taken away with its place in the list, too.
+		if (missing.length > 0 || node.path.includes('*')) {
+			const own = node.path.join('.');
 			for (const part of parts) {
-				const says = sleeping(part);
-				if (says === undefined) continue;
 				const text = ruleText(part);
-				const value = node.path[node.path.length - 1] as string;
-				refuse(
-					text,
-					says === 'absence'
-						? `the rule \`${text}\` says something about a missing value, and the engine does not run an ASSERT of a field without one. Write it at a field that is always there, as \`$this.${value} = NONE\`; if the value must be there, leave \`option<…>\` out`
-						: `the rule \`${text}\` compares with \`$before\`, and the engine does not run it when the value is taken away. Write READONLY if the value is given at CREATE, or else a DEFINE EVENT that THROWs when \`$before.${value}\` is set and \`$after.${value}\` is another`,
-				);
+				for (const says of sleeping(part, absent)) {
+					if (says === 'absence' && missing.length === 0) continue;
+					refuse(
+						text,
+						says,
+						says === 'absence'
+							? `the rule \`${text}\` says something about a missing value, and the engine does not run an ASSERT of a field without one. Write it at a field that is always there, as \`$this.${own} = NONE\`; if the value must be there, leave \`option<…>\` out`
+							: `the rule \`${text}\` compares with \`$before\`, and the engine does not run it when the value is taken away. Write READONLY if the value is given at CREATE, or else a DEFINE EVENT that THROWs when \`$before.${own}\` is set and \`$after.${own}\` is another`,
+					);
+				}
 			}
 		}
 
-		if (
-			assert.recognized?.every((refinement: Refinement) =>
-				refinementApplies(
-					refinement,
-					field.kind,
-					printer.context(node.path),
-				),
-			)
-		) {
+		const computed = computedOn(printer.root, node.path);
+		const recognized = assert.recognized?.every((refinement: Refinement) =>
+			refinementApplies(
+				refinement,
+				field.kind,
+				printer.context(node.path),
+			),
+		);
+		const own = printed.has(node.path.join('\0'));
+		if (recognized && own && computed === undefined) {
 			rules.push({ ...base, text: ruleText(ast), place: 'field', ast });
+			return;
+		}
+		if (
+			recognized &&
+			own &&
+			computed !== undefined &&
+			assert.recognized?.every(({ type }) => type === 'literals')
+		) {
+			// The members are the type of what is stored, and not of what a
+			// write may hold.
+			const reason = computedReason(computed);
+			rules.push({
+				...base,
+				text: ruleText(ast),
+				place: 'field',
+				stored: true,
+				unasked: { create: reason, content: reason },
+				ast,
+			});
 			return;
 		}
 		if (field.kind === undefined && !infoOf(node).untypedParent) {
@@ -610,6 +726,8 @@ const planTable = (
 		const scope: RuleScope = {
 			value,
 			row,
+			declared: { value: kindOf(node), row: declaredRow },
+			types,
 			open: !table.schemafull,
 			path: node.path,
 			functions,
@@ -626,11 +744,12 @@ const planTable = (
 			} catch (error) {
 				if (!(error instanceof Outside)) throw error;
 				if (error.nature === 'engine') {
-					engineOnly(text, error.reason, part);
+					engineOnly(text, orAsleep(part, error.reason), part);
 					continue;
 				}
 				const reason = refuse(
 					text,
+					'grammar',
 					`the rule \`${text}\` is outside the grammar: ${error.reason}`,
 				);
 				engineOnly(text, excused(reason, error), part);
@@ -639,8 +758,8 @@ const planTable = (
 			// A child the engine fills in is missing from what a write holds.
 			const plain =
 				!rule.readsRow &&
-				printed(printer.root, node.path) &&
-				!computesValue(field) &&
+				own &&
+				computed === undefined &&
 				descendants(node).every(
 					(child) =>
 						child.field?.default === undefined &&
@@ -659,62 +778,183 @@ const planTable = (
 				});
 				continue;
 			}
-			const create = askedOn(
-				printer,
-				'create',
-				node.path,
-				rule.reads,
-				rule.readsId,
-			);
-			const content = askedOn(
-				printer,
-				'content',
-				node.path,
-				rule.reads,
-				rule.readsId,
-			);
+			const writes: Partial<
+				Record<Write, ReadonlyArray<ReadonlyArray<string>>>
+			> = {};
+			const unasked: Partial<Record<Write, string>> = {};
+			for (const operation of ['create', 'content'] as const) {
+				const asked = askedOn(
+					printer,
+					operation,
+					node.path,
+					rule.reads,
+					rule.readsId,
+				);
+				if (typeof asked === 'string') unasked[operation] = asked;
+				else {
+					writes[operation] = asked;
+					if (asked.length > 0)
+						unasked[operation] =
+							`the engine fills in ${asked.map((path) => `\`${path.join('.')}\``).join(' and ')} when the write leaves it out, and only then asks`;
+				}
+			}
 			rules.push({
 				...base,
 				text,
 				place: 'row',
-				code: rule.code,
-				writes: {
-					...(typeof create !== 'string' && { create }),
-					...(typeof content !== 'string' && { content }),
-				},
+				// SurrealDB's JSON writes a missing element as null.
+				code:
+					node.key === '*' &&
+					field.optional &&
+					!leaves(value).includes('null')
+						? `value === null || ${rule.code}`
+						: rule.code,
+				writes,
 				visible: ![
 					...rule.reads.map(({ path }) => path),
 					node.path,
 				].some((path) => hidden(printer, path)),
-				...(typeof create === 'string' && { reason: create }),
+				...(Object.keys(unasked).length > 0 && { unasked }),
 				ast: part,
 				reads: rule.reads,
 			});
 		}
 	};
+	if (table.idAssert !== undefined)
+		rules.push(
+			...planId(
+				table,
+				table.idAssert.expr,
+				{
+					value: { kind: 'record', tables: [table.name] },
+					row,
+					declared: {
+						value: { kind: 'record', tables: [table.name] },
+						row: declaredRow,
+					},
+					types,
+					open: !table.schemafull,
+					path: ['id'],
+					functions,
+					keyOf: (other) =>
+						document.tables.find((t) => t.name === other)?.idKey,
+					coarseTime,
+				},
+				excepted,
+				problems,
+			),
+		);
 	for (const node of printer.root.children.values()) visit(node);
 	rules.sort((a, b) => compare(a.path.join('.'), b.path.join('.')));
 	return { rules, inexact, row };
 };
 
-/** The functions by name, their arguments without named types. */
+/**
+ * The rule of `DEFINE FIELD id`. The engine asks it when it creates a record
+ * and never again, so a stored row is asked only what cannot change: a part
+ * that reads the id alone. A write has the id beside its fields.
+ */
+const planId = (
+	table: Table,
+	expr: string,
+	scope: RuleScope,
+	excepted: Exceptions,
+	problems: Problem[],
+): ReadonlyArray<PlannedRule> => {
+	const name = `${table.name}.id`;
+	const base = {
+		table: table.name,
+		path: ['id'],
+		writes: {},
+		visible: true,
+	} as const;
+	const part = (text: string, read: () => Ast): PlannedRule => {
+		let ast: Ast | undefined;
+		try {
+			ast = read();
+			const rule = compileRule(ast, scope);
+			const other = rule.reads.find(({ path }) => path[0] !== 'id');
+			if (other !== undefined)
+				throw new Outside(
+					'engine',
+					`it reads \`${other.path.join('.')}\`, and the engine asks the rule of an id only when it creates the record`,
+				);
+			return {
+				...base,
+				text,
+				place: 'row',
+				code: rule.code,
+				unasked: {
+					create: 'a write has the id beside its fields, not in them',
+				},
+				ast,
+				reads: rule.reads,
+			};
+		} catch (error) {
+			if (!(error instanceof Outside)) throw error;
+			let { reason } = error;
+			if (error.nature === 'grammar') {
+				const known = excepted.rule(name, text, 'grammar');
+				if (known === undefined)
+					problems.push({
+						message: `${name}: the rule \`${text}\` is outside the grammar: ${reason}. Or name it: { field: ${json(name)}, rule: ${json(text)}, problem: "grammar", reason: "…" }`,
+						exception: {
+							field: name,
+							rule: text,
+							problem: 'grammar',
+						},
+					});
+				reason = excused(known, error);
+			}
+			return {
+				...base,
+				text,
+				place: 'engine',
+				reason,
+				...(ast !== undefined && { ast }),
+			};
+		}
+	};
+	try {
+		return splitRule(parseRule(expr)).map((ast) =>
+			part(ruleText(ast), () => ast),
+		);
+	} catch (error) {
+		if (!(error instanceof Outside)) throw error;
+		return [
+			part(expr, () => {
+				throw error;
+			}),
+		];
+	}
+};
+
+/** Every reason why a codec does not ask a rule, and of which writes. */
+export const unaskedOf = (
+	rule: PlannedRule,
+): ReadonlyArray<{
+	readonly reason: string;
+	readonly on: 'every write' | 'create' | 'content' | 'create and content';
+}> => {
+	if (rule.reason !== undefined)
+		return [{ reason: rule.reason, on: 'every write' }];
+	const { create, content } = rule.unasked ?? {};
+	if (create !== undefined && create === content)
+		return [{ reason: create, on: 'create and content' }];
+	return [
+		...(create === undefined
+			? []
+			: [{ reason: create, on: 'create' as const }]),
+		...(content === undefined
+			? []
+			: [{ reason: content, on: 'content' as const }]),
+	];
+};
+
 const functionsOf = (
 	document: SchemaDocument,
-): ReadonlyMap<string, SurrealFunction> => {
-	const types = typesOf(document);
-	return new Map(
-		document.functions.map((fn) => [
-			fn.name,
-			{
-				...fn,
-				args: fn.args.map((arg) => ({
-					...arg,
-					kind: expandKind(arg.kind, types),
-				})),
-			},
-		]),
-	);
-};
+): ReadonlyMap<string, SurrealFunction> =>
+	new Map(document.functions.map((fn) => [fn.name, fn]));
 
 /** The types in an order in which each follows those it uses. */
 const orderedTypes = (document: SchemaDocument): ReadonlyArray<TypeDef> => {
@@ -751,7 +991,7 @@ const planType = (
 		exception: NonNullable<Problem['exception']>,
 	) => {
 		problems.push({
-			message: `${name}: ${message}. Or name it: { field: ${json(name)}, ${'type' in exception ? `type: ${json(exception.type)}` : `rule: ${json(exception.rule)}`}, reason: "…" }`,
+			message: `${name}: ${message}. Or name it: { field: ${json(name)}, ${'type' in exception ? `type: ${json(exception.type)}` : `rule: ${json(exception.rule)}, problem: ${json(exception.problem)}`}, reason: "…" }`,
 			exception,
 		});
 	};
@@ -781,16 +1021,21 @@ const planType = (
 			});
 	}
 
-	const value = expandKind(type.kind, typesOf(document));
+	const types = typesOf(document);
+	const functions = functionsOf(document);
+	const value = expandKind(type.kind, types);
+	const rowOf = (kind: Kind): Kind => ({
+		kind: 'objectLiteral',
+		fields: [{ name: 'value', kind, optional: false }],
+	});
 	const scope: RuleScope = {
 		value,
-		row: {
-			kind: 'objectLiteral',
-			fields: [{ name: 'value', kind: value, optional: false }],
-		},
+		row: rowOf(value),
+		declared: { value: type.kind, row: rowOf(type.kind) },
+		types,
 		open: false,
 		path: ['value'],
-		functions: functionsOf(document),
+		functions,
 		keyOf: (other) => document.tables.find((t) => t.name === other)?.idKey,
 		coarseTime: options.datetime === 'effect-datetime',
 	};
@@ -800,11 +1045,12 @@ const planType = (
 		if (!(error instanceof Outside)) throw error;
 		let { reason } = error;
 		if (error.nature === 'grammar') {
-			const known = excepted.rule(name, text);
+			const known = excepted.rule(name, text, 'grammar');
 			if (known === undefined)
 				stop(`the rule \`${text}\` is outside the grammar: ${reason}`, {
 					field: name,
 					rule: text,
+					problem: 'grammar',
 				});
 			reason = excused(known, error);
 		}
@@ -826,6 +1072,15 @@ const planType = (
 		}
 		for (const part of splitRule(ast)) {
 			const text = ruleText(part);
+			// A field may lack the value, and the type never holds a missing one.
+			if (
+				sleeping(part, { own: [], functions }).includes('absence') &&
+				excepted.rule(name, text, 'absence') === undefined
+			)
+				stop(
+					`the rule \`${text}\` says something about a missing value, and the engine asks the rules of a type only of a value. Write it at the fields of the type`,
+					{ field: name, rule: text, problem: 'absence' },
+				);
 			try {
 				const rule = compileRule(part, scope);
 				if (rule.readsRow)
@@ -879,9 +1134,17 @@ class Exceptions {
 			(e) => 'type' in e && e.field === field && e.type === type,
 		);
 	}
-	rule(field: string, rule: string): string | undefined {
+	rule(
+		field: string,
+		rule: string,
+		problem: RuleProblem,
+	): string | undefined {
 		return this.find(
-			(e) => 'rule' in e && e.field === field && e.rule === rule,
+			(e) =>
+				'rule' in e &&
+				e.field === field &&
+				e.rule === rule &&
+				e.problem === problem,
 		);
 	}
 	get applied(): UsedException[] {
@@ -890,6 +1153,7 @@ class Exceptions {
 			.map((e) => ({
 				field: e.field,
 				what: 'type' in e ? e.type : e.rule,
+				...('rule' in e && { problem: e.problem }),
 				reason: e.reason,
 			}));
 	}
@@ -933,7 +1197,7 @@ export const planDocument = (
 	);
 	for (const stale of exceptions.stale)
 		problems.push({
-			message: `${stale.field}: the exception for ${'type' in stale ? `the type ${json(stale.type)}` : `the rule ${json(stale.rule)}`} names nothing that needs one; remove it`,
+			message: `${stale.field}: the exception for ${'type' in stale ? `the type ${json(stale.type)}` : `the rule ${json(stale.rule)} (${stale.problem})`} names nothing that needs one; remove it`,
 		});
 	return { types, tables, exceptions: exceptions.applied, problems };
 };

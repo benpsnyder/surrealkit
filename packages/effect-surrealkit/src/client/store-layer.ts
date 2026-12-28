@@ -192,6 +192,7 @@ const keyProperties = new Set([
 	'readonly',
 	'permissions',
 	'components',
+	'assert',
 ]);
 function checkId(table: Table, id: typeof liveField.Type | undefined) {
 	const key = table.idKey;
@@ -201,6 +202,7 @@ function checkId(table: Table, id: typeof liveField.Type | undefined) {
 	if (
 		id.kind !== kindText(catalogKind(key)) ||
 		id.readonly ||
+		id.assert !== table.idAssert?.expr ||
 		Object.values(id.permissions).some((rule) => rule !== true) ||
 		Object.keys(id).some((name) => !keyProperties.has(name))
 	)

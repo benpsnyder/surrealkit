@@ -8,8 +8,8 @@
  * the engine can judge it, or whether it can be written so that the codec can.
  */
 import { isDateText } from '../internal/date-text.js';
-import type { Kind, SurrealFunction } from './document.js';
-import { kindText } from './document.js';
+import type { Kind, SurrealFunction, TypeDef } from './document.js';
+import { expandKind, kindText, namedIn } from './document.js';
 
 /**
  * Why a rule is not a check. `engine`: it needs what a codec never has (the
@@ -97,6 +97,17 @@ export type Ast =
 			readonly then: Ast;
 			readonly else: Ast;
 	  }
+	/**
+	 * A part that reads other rows, as it is written: only the engine can
+	 * answer it, and what stands beside it is judged as ever.
+	 */
+	| {
+			readonly t: 'opaque';
+			readonly text: string;
+			readonly reason: string;
+			/** It reads `$before`. */
+			readonly before: boolean;
+	  }
 	| {
 			readonly t: 'bin';
 			readonly op: Binary;
@@ -122,6 +133,9 @@ interface Token {
 	readonly v: string;
 	/** The prefix of a typed string: `d`, `u`, `r`, … */
 	readonly p?: string;
+	/** Where it stands in the text. */
+	readonly from: number;
+	readonly to: number;
 }
 
 const NUMBER = /\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:dec|f)?(?![\w.])/y;
@@ -143,6 +157,10 @@ const ESCAPES: Readonly<Record<string, string>> = {
 const tokenize = (text: string): Token[] => {
 	const out: Token[] = [];
 	let at = 0;
+	let from = 0;
+	const push = (token: Omit<Token, 'from' | 'to'>): void => {
+		out.push({ ...token, from, to: at });
+	};
 	const take = (pattern: RegExp): string | undefined => {
 		pattern.lastIndex = at;
 		const found = pattern.exec(text)?.[0];
@@ -180,21 +198,22 @@ const tokenize = (text: string): Token[] => {
 	};
 	while (at < text.length) {
 		const char = text[at] as string;
+		from = at;
 		if (/\s/.test(char)) {
 			at++;
 			continue;
 		}
 		if (char === "'" || char === '"') {
-			out.push({ k: 'str', v: quoted(char) });
+			push({ k: 'str', v: quoted(char) });
 			continue;
 		}
 		if (/[a-z]/.test(char) && /['"]/.test(text[at + 1] ?? '')) {
 			const quote = text[++at] as string;
-			out.push({ k: 'typed', p: char, v: quoted(quote) });
+			push({ k: 'typed', p: char, v: quoted(quote) });
 			continue;
 		}
 		if (char === '`') {
-			out.push({ k: 'name', v: quoted('`') });
+			push({ k: 'name', v: quoted('`') });
 			continue;
 		}
 		const before = out[out.length - 1];
@@ -211,39 +230,38 @@ const tokenize = (text: string): Token[] => {
 				end += text[end] === '\\' ? 2 : 1;
 			if (end >= text.length)
 				return grammar('a pattern that does not end');
-			out.push({
-				k: 'regex',
-				v: text.slice(at + 1, end).replace(/\\\//g, '/'),
-			});
+			const pattern = text.slice(at + 1, end).replace(/\\\//g, '/');
 			at = end + 1;
+			push({ k: 'regex', v: pattern });
 			continue;
 		}
 		const duration = take(DURATION);
 		if (duration !== undefined) {
-			out.push({ k: 'typed', p: 'duration', v: duration });
+			push({ k: 'typed', p: 'duration', v: duration });
 			continue;
 		}
 		const number = take(NUMBER);
 		if (number !== undefined) {
-			out.push({ k: 'num', v: number.replace(/_/g, '') });
+			push({ k: 'num', v: number.replace(/_/g, '') });
 			continue;
 		}
 		const variable = take(VARIABLE);
 		if (variable !== undefined) {
-			out.push({ k: 'var', v: variable.slice(1) });
+			push({ k: 'var', v: variable.slice(1) });
 			continue;
 		}
 		const word = take(WORD);
 		if (word !== undefined) {
-			out.push({ k: 'word', v: word });
+			push({ k: 'word', v: word });
 			continue;
 		}
 		const operator = take(OPERATOR);
 		if (operator === undefined)
 			return grammar(`\`${char}\` is not in the grammar`);
-		out.push({ k: 'op', v: operator });
+		push({ k: 'op', v: operator });
 	}
-	out.push({ k: 'end', v: 'the end' });
+	from = at;
+	push({ k: 'end', v: 'the end' });
 	return out;
 };
 
@@ -254,6 +272,33 @@ const tokenize = (text: string): Token[] => {
 /** Words that start a statement: the rule reads or writes other rows. */
 const STATEMENT =
 	/^(SELECT|CREATE|UPDATE|UPSERT|DELETE|INSERT|RELATE|LET|THROW|FOR)$/i;
+
+const isStatement = (token: Token | undefined): boolean =>
+	token?.k === 'word' && STATEMENT.test(token.v);
+const isArrow = (token: Token | undefined): boolean =>
+	token?.k === 'op' && /^(->|<-)$/.test(token.v);
+const OPENS: Readonly<Record<string, true>> = {
+	'(': true,
+	'[': true,
+	'{': true,
+};
+const CLOSES: Readonly<Record<string, true>> = {
+	')': true,
+	']': true,
+	'}': true,
+};
+
+/** What makes a rule one that reads other rows, or `undefined`. */
+const otherRows = (tokens: ReadonlyArray<Token>): string | undefined => {
+	const statement = tokens.find(
+		(token, i) => isStatement(token) && tokens[i - 1]?.v !== '.',
+	);
+	if (statement !== undefined)
+		return `it runs ${statement.v.toUpperCase()}, so it reads other rows`;
+	return tokens.some(isArrow)
+		? 'it follows a relation, so it reads other rows'
+		: undefined;
+};
 
 const EQUALITY: Readonly<Record<string, Binary>> = {
 	'=': '=',
@@ -281,23 +326,11 @@ class Parser {
 	private readonly params: string[] = [];
 
 	constructor(
-		text: string,
+		private readonly text: string,
 		/** Whether `$this` and bare names are the row: not in a function. */
 		private readonly hasRow: boolean,
 	) {
 		this.tokens = tokenize(text);
-		const statement = this.tokens.find(
-			(token, i) =>
-				token.k === 'word' &&
-				STATEMENT.test(token.v) &&
-				this.tokens[i - 1]?.v !== '.',
-		);
-		if (statement !== undefined)
-			engine(
-				`it runs ${statement.v.toUpperCase()}, so it reads other rows`,
-			);
-		if (this.tokens.some((t) => t.k === 'op' && /^(->|<-)$/.test(t.v)))
-			engine('it follows a relation, so it reads other rows');
 	}
 
 	private get token(): Token {
@@ -318,10 +351,79 @@ class Parser {
 	}
 
 	whole(): Ast {
-		const ast = this.expression();
-		if (this.token.k !== 'end')
-			grammar(`\`${this.token.v}\` is not in the grammar here`);
-		return ast;
+		try {
+			const ast = this.expression();
+			if (this.token.k !== 'end')
+				grammar(`\`${this.token.v}\` is not in the grammar here`);
+			return ast;
+		} catch (error) {
+			// Something beside a statement is written as this parser cannot
+			// read it: the engine alone judges the whole.
+			const reason = otherRows(this.tokens);
+			if (error instanceof Outside && reason !== undefined)
+				return engine(reason);
+			throw error;
+		}
+	}
+
+	/** The tokens from `start` to here, as they are written. */
+	private opaque(start: number, reason: string): Ast {
+		const tokens = this.tokens.slice(start, this.i);
+		const [first, last] = [tokens[0], tokens[tokens.length - 1]];
+		return {
+			t: 'opaque',
+			text: this.text.slice(first?.from ?? 0, last?.to ?? 0),
+			reason,
+			before: tokens.some((t) => t.k === 'var' && t.v === 'before'),
+		};
+	}
+	/** Past the bracket that closes the one before this token. */
+	private skipToClose(): void {
+		for (let depth = 1; depth > 0; this.i++) {
+			const { k, v } = this.token;
+			if (k === 'end') grammar('a bracket that does not close');
+			if (k !== 'op') continue;
+			if (OPENS[v]) depth++;
+			else if (CLOSES[v]) depth--;
+		}
+	}
+	/** A statement, up to the bracket that holds it. */
+	private statement(start: number, bracketed: boolean): Ast {
+		const reason = `it runs ${this.token.v.toUpperCase()}, so it reads other rows`;
+		if (bracketed) this.skipToClose();
+		else {
+			let depth = 0;
+			for (; this.token.k !== 'end'; this.i++) {
+				const { k, v } = this.token;
+				if (k !== 'op') continue;
+				if (OPENS[v]) depth++;
+				else if (CLOSES[v] && --depth < 0) break;
+			}
+		}
+		return this.opaque(start, reason);
+	}
+	/** `->likes[WHERE …]->(person, team).name`, after what it starts from. */
+	private relationPath(start: number): Ast {
+		while (isArrow(this.token)) {
+			this.i++;
+			// `<->` is read as two.
+			this.eat('>');
+			if (this.eat('(')) this.skipToClose();
+			else this.i++;
+			for (;;) {
+				if (this.eat('[') || this.eat('{')) this.skipToClose();
+				else if (this.peek('.') && !isArrow(this.tokens[this.i + 1]))
+					this.i += this.tokens[this.i + 1]?.v === '{' ? 1 : 2;
+				else if (this.peek('(')) {
+					this.i++;
+					this.skipToClose();
+				} else break;
+			}
+		}
+		return this.opaque(
+			start,
+			'it follows a relation, so it reads other rows',
+		);
 	}
 
 	/** `??` is the loosest operator: `5 ?? 1 AND 0` is 5. */
@@ -391,7 +493,9 @@ class Parser {
 			this.need('>');
 			return { t: 'cast', to, of: this.prefix() };
 		}
-		return this.postfix(this.atom());
+		const start = this.i;
+		if (isArrow(this.token)) return this.relationPath(start);
+		return this.postfix(this.atom(), start);
 	}
 
 	private block(): Ast {
@@ -405,7 +509,14 @@ class Parser {
 
 	private atom(): Ast {
 		const token = this.token;
+		if (isStatement(token)) return this.statement(this.i, false);
 		this.i++;
+		if (
+			(token.v === '(' || token.v === '{') &&
+			token.k === 'op' &&
+			isStatement(this.token)
+		)
+			return this.statement(this.i - 1, true);
 		switch (token.k) {
 			case 'num': {
 				if (token.v.endsWith('dec'))
@@ -521,9 +632,10 @@ class Parser {
 		};
 	}
 
-	private postfix(start: Ast): Ast {
-		let ast = start;
+	private postfix(first: Ast, start: number): Ast {
+		let ast = first;
 		for (;;) {
+			if (isArrow(this.token)) return this.relationPath(start);
 			if (this.eat('.')) {
 				const token = this.token;
 				if (token.k !== 'word' && token.k !== 'name')
@@ -650,6 +762,8 @@ export const ruleText = (ast: Ast): string => {
 			return `[${ast.items.map(ruleText).join(', ')}]`;
 		case 'not':
 			return `!${within(ast.of, 8)}`;
+		case 'opaque':
+			return ast.text;
 		case 'if':
 			return `IF ${ruleText(ast.cond)} { ${ruleText(ast.then)} } ELSE { ${ruleText(ast.else)} }`;
 		case 'bin': {
@@ -775,6 +889,46 @@ const childrenOf = (ast: Ast): ReadonlyArray<Ast> => {
 const some = (ast: Ast, test: (node: Ast) => boolean): boolean =>
 	test(ast) || childrenOf(ast).some((child) => some(child, test));
 
+/** A tree with each of its children changed. */
+const mapChildren = (ast: Ast, change: (child: Ast) => Ast): Ast => {
+	switch (ast.t) {
+		case 'get':
+		case 'at':
+		case 'cast':
+		case 'not':
+			return { ...ast, of: change(ast.of) };
+		case 'where':
+			return { ...ast, of: change(ast.of), cond: change(ast.cond) };
+		case 'call':
+			return { ...ast, args: ast.args.map(change) };
+		case 'closure':
+			return { ...ast, body: change(ast.body) };
+		case 'list':
+			return { ...ast, items: ast.items.map(change) };
+		case 'if':
+			return {
+				...ast,
+				cond: change(ast.cond),
+				then: change(ast.then),
+				else: change(ast.else),
+			};
+		case 'bin':
+			return { ...ast, l: change(ast.l), r: change(ast.r) };
+		default:
+			return ast;
+	}
+};
+
+/** Why a part of a tree reads other rows, or `undefined`. */
+const opaqueReason = (ast: Ast): string | undefined => {
+	let reason: string | undefined;
+	some(ast, (node) => {
+		if (node.t === 'opaque') reason = node.reason;
+		return reason !== undefined;
+	});
+	return reason;
+};
+
 // ---------------------------------------------------------------------------
 // Rules about absence
 // ---------------------------------------------------------------------------
@@ -784,6 +938,16 @@ type Constant = { readonly known: boolean; readonly none?: boolean };
 /** What a tree is when `$value` is NONE: true, false, NONE or not known. */
 const whenAbsent = (ast: Ast): Constant | undefined => {
 	switch (ast.t) {
+		case 'call':
+			return isNoneTest(ast) && whenAbsent(ast.args[0] as Ast)?.none
+				? { known: true }
+				: undefined;
+		case 'if': {
+			const cond = whenAbsent(ast.cond);
+			return cond === undefined
+				? undefined
+				: whenAbsent(cond.known ? ast.then : ast.else);
+		}
 		case 'none':
 			return { known: false, none: true };
 		case 'var':
@@ -817,6 +981,11 @@ const whenAbsent = (ast: Ast): Constant | undefined => {
 					return { known: false };
 				return l && r ? { known: true } : undefined;
 			}
+			if (ast.op === '??') return l?.none ? r : l;
+			if (ast.op === 'INSIDE' || ast.op === 'NOTINSIDE')
+				return l?.none && listsNone(ast.r)
+					? { known: ast.op === 'INSIDE' }
+					: undefined;
 			if (ast.op !== '=' && ast.op !== '!=') return undefined;
 			const fixed = (node: Ast) => node.t === 'null' || node.t === 'lit';
 			const equal =
@@ -850,31 +1019,205 @@ export const unguarded = (ast: Ast): Ast =>
 
 const isValue = (ast: Ast): boolean => ast.t === 'var' && ast.name === 'value';
 
+const isNoneTest = (ast: Ast): boolean =>
+	ast.t === 'call' &&
+	/^type::is(_|::)none$/.test(ast.name) &&
+	ast.args.length === 1;
+const listsNone = (ast: Ast): boolean =>
+	ast.t === 'list' && ast.items.some((item) => item.t === 'none');
+
+/** Where the value of a rule stands, and what may take it away. */
+export interface AbsenceScope {
+	/**
+	 * The paths that are missing whenever the rule is not asked: that of its
+	 * own field, and those of the parents that may be missing.
+	 */
+	readonly own: ReadonlyArray<ReadonlyArray<string>>;
+	readonly functions: ReadonlyMap<string, SurrealFunction>;
+}
+
 /**
- * What a rule at an optional field says and the engine never asks, because
- * it does not run an ASSERT of a field without a value: `absence` (the field
- * must, or must not, be there) or `change` (the value never changes). A
- * guard such as `$value = NONE OR …` says nothing of the kind.
+ * A rule with every spelling of its own value as `$value`: `$this.a` and `a`
+ * at the field `a`, and an argument in the body of a function of one RETURN.
  */
-export const sleeping = (ast: Ast): 'absence' | 'change' | undefined => {
-	if (whenAbsent(ast)?.known === true) return undefined;
-	if (some(ast, (node) => node.t === 'var' && node.name === 'before'))
-		return 'change';
-	const absence = some(
+const plainly = (ast: Ast, { own, functions }: AbsenceScope): Ast => {
+	const paths = new Set(own.map((path) => path.join('\0')));
+	const pathOf = (node: Ast): ReadonlyArray<string> | undefined => {
+		if (node.t === 'row') return [];
+		if (node.t !== 'get') return undefined;
+		const of = pathOf(node.of);
+		return of === undefined ? undefined : [...of, node.key];
+	};
+	let closures = 0;
+	const walk = (
+		node: Ast,
+		vars: ReadonlyMap<string, Ast>,
+		calling: ReadonlyArray<string>,
+	): Ast => {
+		const inner = (child: Ast) => walk(child, vars, calling);
+		if (node.t === 'var') return vars.get(node.name) ?? node;
+		if (node.t === 'get') {
+			const path = pathOf(node);
+			if (path !== undefined && paths.has(path.join('\0')))
+				return { t: 'var', name: 'value' };
+		}
+		if (node.t === 'closure') {
+			// A name of its own: `|$value|` is not the value of the field.
+			const param = `${node.param} ${++closures}`;
+			return {
+				...node,
+				param,
+				body: walk(
+					node.body,
+					new Map([...vars, [node.param, { t: 'var', name: param }]]),
+					calling,
+				),
+			};
+		}
+		if (node.t === 'call' && !calling.includes(node.name)) {
+			const fn = functions.get(node.name);
+			const body = fn === undefined ? undefined : readable(fn);
+			if (fn !== undefined && body !== undefined)
+				return walk(
+					body,
+					new Map(
+						fn.args.map(({ name }, i): readonly [string, Ast] => {
+							const given = node.args[i];
+							return [
+								name,
+								given === undefined
+									? { t: 'none' }
+									: inner(given),
+							];
+						}),
+					),
+					[...calling, node.name],
+				);
+		}
+		return mapChildren(node, inner);
+	};
+	return walk(ast, new Map(), []);
+};
+
+/** Whether a tree asks if `$value` is there. */
+const asksAbsence = (ast: Ast): boolean =>
+	some(ast, (node) => {
+		switch (node.t) {
+			case 'not':
+				return isValue(node.of);
+			case 'if':
+				return isValue(node.cond);
+			case 'call':
+				return isNoneTest(node) && isValue(node.args[0] as Ast);
+			case 'bin':
+				switch (node.op) {
+					case '??':
+						return isValue(node.l);
+					case 'OR':
+						return isValue(node.l) || isValue(node.r);
+					case 'INSIDE':
+					case 'NOTINSIDE':
+						return isValue(node.l) && listsNone(node.r);
+					case '=':
+					case '!=':
+						return (
+							(isValue(node.l) && node.r.t === 'none') ||
+							(isValue(node.r) && node.l.t === 'none')
+						);
+					default:
+						return false;
+				}
+			default:
+				return false;
+		}
+	});
+
+/** A rule the engine never asks, by what it says. */
+export type Sleep = 'absence' | 'change';
+
+/**
+ * What a rule says and the engine never asks, because it does not run an
+ * ASSERT of a field without a value: `absence` (the field must, or must not,
+ * be there) or `change` (the value never changes). A guard such as `$value =
+ * NONE OR …` says nothing of the kind.
+ */
+export const sleeping = (
+	rule: Ast,
+	scope: AbsenceScope,
+): ReadonlyArray<Sleep> => {
+	const ast = plainly(rule, scope);
+	if (whenAbsent(ast)?.known === true) return [];
+	const change = some(
 		ast,
 		(node) =>
-			(node.t === 'not' && isValue(node.of)) ||
-			(node.t === 'bin' &&
-				((node.op === '??' && isValue(node.l)) ||
-					((node.op === '=' || node.op === '!=') &&
-						((isValue(node.l) && node.r.t === 'none') ||
-							(isValue(node.r) && node.l.t === 'none'))))) ||
-			(node.t === 'call' &&
-				node.name === 'type::is_none' &&
-				node.args[0] !== undefined &&
-				isValue(node.args[0])),
+			(node.t === 'var' && node.name === 'before') ||
+			(node.t === 'opaque' && node.before),
 	);
-	return absence ? 'absence' : undefined;
+	return [
+		...(asksAbsence(ast) ? (['absence'] as const) : []),
+		...(change ? (['change'] as const) : []),
+	];
+};
+
+/** Whether the tokens test one of `names` for NONE. */
+const testsNone = (
+	tokens: ReadonlyArray<Token>,
+	names: ReadonlySet<string>,
+): boolean => {
+	const named = (token: Token | undefined) =>
+		token?.k === 'var' && names.has(token.v);
+	const upper = (i: number) =>
+		tokens[i]?.k === 'str' ? '' : (tokens[i]?.v.toUpperCase() ?? '');
+	return tokens.some((token, i) => {
+		if (upper(i) === 'NONE') {
+			const by = upper(i - 1) === 'NOT' ? i - 2 : i - 1;
+			const equal = (at: number) => /^(=|==|!=|IS)$/.test(upper(at));
+			return (
+				(equal(by) && named(tokens[by - 1])) ||
+				(equal(i + 1) &&
+					(named(tokens[i + 2]) ||
+						(upper(i + 2) === 'NOT' && named(tokens[i + 3]))))
+			);
+		}
+		return (
+			named(token) &&
+			(upper(i + 1) === '??' ||
+				upper(i - 1) === '!' ||
+				(upper(i - 1) === '(' && /IS(_|::)NONE$/.test(upper(i - 2))))
+		);
+	});
+};
+
+/**
+ * Where only the text of a rule can be read: what the tree of it cannot say
+ * about a missing value. It adds to the reason in `EngineOnly`, and stops
+ * nothing, for a text does not tell a guard from a rule.
+ */
+export const looksAtAbsence = (
+	rule: string | Ast,
+	{ functions }: AbsenceScope,
+): boolean => {
+	const tokensOf = (text: string): ReadonlyArray<Token> => {
+		try {
+			return tokenize(text);
+		} catch (error) {
+			if (error instanceof Outside) return [];
+			throw error;
+		}
+	};
+	if (typeof rule === 'string')
+		return testsNone(tokensOf(rule), new Set(['value']));
+	return some(rule, (node) => {
+		const fn = node.t === 'call' ? functions.get(node.name) : undefined;
+		return (
+			fn !== undefined &&
+			readable(fn) === undefined &&
+			testsNone(
+				tokensOf(fn.block),
+				new Set(fn.args.map((arg) => arg.name)),
+			)
+		);
+	});
 };
 
 // ---------------------------------------------------------------------------
@@ -957,6 +1300,9 @@ export interface RuleScope {
 	readonly value: Kind;
 	/** The kind of the whole row, an `objectLiteral` of its fields. */
 	readonly row: Kind;
+	/** The two as the schema has them, with the names of the types. */
+	readonly declared: { readonly value: Kind; readonly row: Kind };
+	readonly types: ReadonlyMap<string, TypeDef>;
 	/** The table takes fields it does not declare. */
 	readonly open: boolean;
 	/** The path of the field the rule stands at. */
@@ -1027,6 +1373,8 @@ const fits = (from: Kind, to: Kind): boolean =>
 				JSON.stringify(target) === JSON.stringify(variant) ||
 				((variant.kind === 'literal' || variant.kind in SIZED) &&
 					word(variant) === target.kind) ||
+				(target.kind === 'number' &&
+					['int', 'float', 'decimal'].includes(word(variant))) ||
 				(variant.kind === 'array' &&
 					target.kind === 'array' &&
 					target.length === undefined &&
@@ -1048,6 +1396,14 @@ const fits = (from: Kind, to: Kind): boolean =>
 					})),
 		),
 	);
+
+/** A kind without its `option<…>`. */
+const present = (kind: Kind): Kind => {
+	if (kind.kind === 'option') return present(kind.item);
+	if (kind.kind !== 'union') return kind;
+	const kept = kind.variants.filter((variant) => variant.kind !== 'none');
+	return kept.length === 1 ? (kept[0] as Kind) : { ...kind, variants: kept };
+};
 
 const getKind = (kind: Kind, key: string): Kind =>
 	unionOf(
@@ -1169,12 +1525,15 @@ const bodyOf = (fn: SurrealFunction): Body => {
 	if (only === undefined)
 		return engine(`it calls ${fn.name}, which is more than one RETURN`);
 	try {
+		const ast = new Parser(only, false).whole();
+		const other = opaqueReason(ast);
+		if (other !== undefined) engine(other);
 		return {
 			args: fn.args.map((arg) => ({
 				name: arg.name,
 				kind: arg.optional ? unionOf([NONE, arg.kind]) : arg.kind,
 			})),
-			ast: new Parser(only, false).whole(),
+			ast,
 		};
 	} catch (error) {
 		if (error instanceof Outside)
@@ -1207,6 +1566,8 @@ class Compiler {
 	readsId = false;
 	private readonly items: Value[] = [];
 	private readonly vars = new Map<string, Value>();
+	/** The kinds of the arguments of the function being read, as declared. */
+	private declared: ReadonlyMap<string, Kind> = new Map();
 	private readonly calling: string[] = [];
 
 	constructor(private readonly scope: RuleScope) {}
@@ -1476,6 +1837,8 @@ class Compiler {
 			}
 			case 'closure':
 				return grammar('a closure in this place');
+			case 'opaque':
+				return engine(ast.reason);
 			case 'cast': {
 				if (
 					ast.to === 'date' &&
@@ -1805,6 +2168,36 @@ class Compiler {
 		);
 	}
 
+	/** The kind of a field, with the names of its types, or `undefined`. */
+	private declaredKind(ast: Ast): Kind | undefined {
+		if (ast.t === 'row') return this.scope.declared.row;
+		if (ast.t === 'var')
+			return (
+				this.declared.get(ast.name) ??
+				(ast.name === 'value' && !this.vars.has('value')
+					? this.scope.declared.value
+					: undefined)
+			);
+		if (ast.t !== 'get') return undefined;
+		let of = this.declaredKind(ast.of);
+		while (of?.kind === 'named') of = this.scope.types.get(of.name)?.kind;
+		return of?.kind === 'objectLiteral'
+			? of.fields.find((field) => field.name === ast.key)?.kind
+			: undefined;
+	}
+
+	/** A type with rules that a kind uses, at any depth. */
+	private ruled(kind: Kind): string | undefined {
+		for (const name of namedIn(kind)) {
+			const type = this.scope.types.get(name);
+			if (type === undefined) continue;
+			if (type.asserts.length > 0) return name;
+			const inner = this.ruled(type.kind);
+			if (inner !== undefined) return inner;
+		}
+		return undefined;
+	}
+
 	/** A function of one RETURN is read into the rule that calls it. */
 	private inline(fn: SurrealFunction, args: ReadonlyArray<Ast>): Value {
 		if (this.calling.includes(fn.name) || this.calling.length > 8)
@@ -1814,6 +2207,7 @@ class Compiler {
 			return grammar(`${fn.name} with ${args.length} argument(s)`);
 		// The engine reads every argument first, and turns it into the kind the
 		// function declares. Only what cannot change or error there is read in.
+		const known = new Map<string, Kind>();
 		const values = body.args.map((arg, i) => {
 			const given = args[i];
 			const value: Value =
@@ -1824,15 +2218,32 @@ class Compiler {
 				grammar(
 					`${fn.name} of anything but a field, a part or a literal`,
 				);
-			if (!fits(value.kind, arg.kind))
+			const wanted = expandKind(arg.kind, this.scope.types);
+			if (!fits(value.kind, wanted))
 				grammar(
 					`${fn.name} takes ${kindText(arg.kind)} as $${arg.name}, and is given ${kindText(value.kind)}`,
 				);
+			const declared =
+				given === undefined ? undefined : this.declaredKind(given);
+			// The engine asks the rules of the type of the argument. Only a
+			// value of the same type is known to have passed them.
+			const ruled = this.ruled(arg.kind);
+			const same =
+				declared !== undefined &&
+				JSON.stringify(present(declared)) ===
+					JSON.stringify(present(arg.kind));
+			if (ruled !== undefined && given !== undefined && !same)
+				grammar(
+					`${fn.name} takes ${kindText(present(arg.kind))} as $${arg.name}, and the type \`${ruled}\` has rules, which the value need not have passed: give the value that type, or the argument the kind it stands for`,
+				);
+			if (declared !== undefined) known.set(arg.name, declared);
 			return value;
 		});
 		const kept = new Map(this.vars);
+		const keptDeclared = this.declared;
 		const items = this.items.splice(0);
 		this.vars.clear();
+		this.declared = known;
 		body.args.forEach((arg, i) => {
 			// Each keeps its own expression: `item1` of the caller and of the
 			// body are never open together, for an argument is not a condition.
@@ -1849,10 +2260,26 @@ class Compiler {
 					node.name === 'value' &&
 					!this.vars.has('value'),
 			);
-			return own
-				? engine(`it calls ${fn.name}, which reads \`$value\``)
-				: this.open(body.ast);
+			if (own)
+				return engine(`it calls ${fn.name}, which reads \`$value\``);
+			const result = this.open(body.ast);
+			if (fn.returns !== undefined) {
+				const returns = kindText(fn.returns);
+				const ruled = this.ruled(fn.returns);
+				if (ruled !== undefined)
+					grammar(
+						`${fn.name} returns ${returns}, and the type \`${ruled}\` has rules, which the engine asks of the result: let it return the kind the type stands for`,
+					);
+				if (
+					!fits(result.kind, expandKind(fn.returns, this.scope.types))
+				)
+					grammar(
+						`${fn.name} returns ${returns}, and its body gives ${kindText(result.kind)}, which the engine would have to turn into it`,
+					);
+			}
+			return result;
 		} finally {
+			this.declared = keptDeclared;
 			this.calling.pop();
 			this.vars.clear();
 			for (const [key, value] of kept) this.vars.set(key, value);
@@ -1887,7 +2314,7 @@ const steady = (ast: Ast): boolean => {
 };
 
 /** The words of every kind a value holds, at any depth. */
-const leaves = (kind: Kind): ReadonlyArray<string> => {
+export const leaves = (kind: Kind): ReadonlyArray<string> => {
 	switch (kind.kind) {
 		case 'array':
 		case 'set':
@@ -1937,6 +2364,8 @@ const literalValue = (type: Literal, v: string): Value => {
  * reported as one that could be written another way.
  */
 const engineReason = (ast: Ast, scope: RuleScope): string | undefined => {
+	const other = opaqueReason(ast);
+	if (other !== undefined) return other;
 	const params = new Set<string>();
 	some(ast, (node) => {
 		if (node.t === 'closure') params.add(node.param);

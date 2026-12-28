@@ -59,3 +59,45 @@ DEFINE FIELD revision ON loan TYPE int ASSERT $value >= 1 AND $value = ($before 
 DEFINE FIELD shelf_code ON loan TYPE string ASSERT fn::known($value);
 DEFINE FIELD owner ON loan TYPE string ASSERT $value = <string> $auth.id;
 DEFINE FIELD digest ON loan TYPE string ASSERT string::matches($value, '^[0-9a-f]{64}$') AND $value = crypto::sha256(title);
+
+-- Places a rule can stand at, besides a plain field.
+DEFINE TABLE parcel SCHEMAFULL;
+-- The engine asks the rule of an id when it creates the record, and not again.
+DEFINE FIELD id ON parcel TYPE string ASSERT string::len(record::id($value)) <= 8 AND record::id($value) != $this.code;
+DEFINE FIELD code ON parcel TYPE string;
+-- A child of a type that is written out.
+DEFINE FIELD size ON parcel TYPE { kind: string, unit: string };
+DEFINE FIELD OVERWRITE size.kind ON parcel TYPE string ASSERT $value IN ['small', 'large'];
+DEFINE FIELD OVERWRITE size.unit ON parcel TYPE string ASSERT string::len($value) <= 2 AND $value != 'xx';
+DEFINE FIELD hint ON parcel TYPE option<{ kind: string }>;
+DEFINE FIELD OVERWRITE hint.kind ON parcel TYPE string ASSERT string::len($value) <= 3;
+DEFINE FIELD boxes ON parcel TYPE array<{ kind: string }>;
+DEFINE FIELD OVERWRITE boxes.*.kind ON parcel TYPE string ASSERT string::len($value) <= 3;
+-- Elements of a set, and elements that may be missing.
+DEFINE FIELD colours ON parcel TYPE set<string>;
+DEFINE FIELD OVERWRITE colours.* ON parcel TYPE string ASSERT string::len($value) < 8;
+DEFINE FIELD marks ON parcel TYPE object;
+DEFINE FIELD marks.held ON parcel TYPE set<string>;
+DEFINE FIELD OVERWRITE marks.held.* ON parcel TYPE string ASSERT $value != $this.code;
+DEFINE FIELD counts ON parcel TYPE array<option<int>>;
+DEFINE FIELD OVERWRITE counts.* ON parcel TYPE option<int> ASSERT $value > 1;
+DEFINE FIELD least ON parcel TYPE int;
+DEFINE FIELD steps ON parcel TYPE array<option<int>>;
+DEFINE FIELD OVERWRITE steps.* ON parcel TYPE option<int> ASSERT $value > $this.least;
+-- NaN is the greatest number.
+DEFINE FIELD share ON parcel TYPE float ASSERT $value <= 0.5f;
+-- What the engine computes or supplies before it asks.
+DEFINE FIELD name ON parcel TYPE string VALUE string::trim($value) ASSERT string::len($value) <= 3;
+DEFINE FIELD grade ON parcel TYPE string VALUE string::lowercase($value) ASSERT $value IN ['a', 'b'];
+DEFINE FIELD wrap ON parcel TYPE object VALUE { text: string::trim($value.text) };
+DEFINE FIELD wrap.text ON parcel TYPE string ASSERT string::len($value) <= 3;
+DEFINE FIELD weight ON parcel TYPE int DEFAULT 5;
+DEFINE FIELD filled ON parcel TYPE int ASSERT $value < $this.weight;
+DEFINE FIELD maker ON parcel TYPE string READONLY;
+DEFINE FIELD buyer ON parcel TYPE string ASSERT $value != maker;
+
+-- The ends of a relation.
+DEFINE TABLE sent TYPE RELATION IN parcel OUT parcel SCHEMAFULL;
+DEFINE FIELD OVERWRITE in ON sent TYPE record<parcel> ASSERT $value != $this.out;
+DEFINE FIELD OVERWRITE out ON sent TYPE record<parcel> ASSERT record::id($value) != 'none';
+DEFINE FIELD note ON sent TYPE string ASSERT $value != record::id($this.in);

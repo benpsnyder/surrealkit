@@ -1,14 +1,14 @@
 {
   "version": 2,
-  "semanticDigest": "sha256:deafc85d76822a4e603f9dfcbc5c649cf50279c4d0643c7b83df7661f0ba8a26",
+  "semanticDigest": "sha256:098b3c1e8a5e35c95ce40c8f2a4ac3de52a4ecd3b2a7c6a30d7305ba9b9b950d",
   "provenance": {
     "generator": {
       "name": "surrealkit",
-      "version": "1.0.0-rc.1"
+      "version": "1.0.0-rc.13"
     },
     "engine": {
-      "version": "4.0.0",
-      "build": "surrealdb-4.0.0",
+      "version": "4.0.2",
+      "build": "surrealdb-4.0.2",
       "mode": "embedded"
     },
     "adapter": "structure-4.0",
@@ -20,7 +20,7 @@
       "files": [
         {
           "path": "schema/rules.surql",
-          "sha256": "7479256f4ffc0520f2b073da6b5201376efed5a82c0a17339b5f027e2bcbbc3d"
+          "sha256": "2e58eee0d062f331f62a4b32b568d3571552ec36d8a8088d0958148814a3a871"
         }
       ]
     },
@@ -1024,6 +1024,855 @@
       "define": "DEFINE TABLE loan TYPE NORMAL SCHEMAFULL PERMISSIONS NONE"
     },
     {
+      "name": "parcel",
+      "type": {
+        "kind": "normal"
+      },
+      "schemafull": true,
+      "drop": false,
+      "permissions": {
+        "select": false,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "idKey": {
+        "kind": "string"
+      },
+      "idAssert": {
+        "expr": "string::len(record::id($value)) <= 8 AND record::id($value) != $this.code"
+      },
+      "fields": [
+        {
+          "path": [
+            "boxes"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "objectLiteral",
+              "fields": [
+                {
+                  "name": "kind",
+                  "kind": {
+                    "kind": "string"
+                  },
+                  "optional": false
+                }
+              ]
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD boxes ON parcel TYPE array<{ kind: string }> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "boxes",
+            "*"
+          ],
+          "kind": {
+            "kind": "objectLiteral",
+            "fields": [
+              {
+                "name": "kind",
+                "kind": {
+                  "kind": "string"
+                },
+                "optional": false
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD boxes.* ON parcel TYPE { kind: string } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "boxes",
+            "*",
+            "kind"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len($value) <= 3",
+            "recognized": [
+              {
+                "type": "length",
+                "target": "string",
+                "max": 3
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD boxes.*.kind ON parcel TYPE string ASSERT string::len($value) <= 3 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "buyer"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != maker"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD buyer ON parcel TYPE string ASSERT $value != maker PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "code"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD code ON parcel TYPE string PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "colours"
+          ],
+          "kind": {
+            "kind": "set",
+            "item": {
+              "kind": "string"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD colours ON parcel TYPE set<string> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "colours",
+            "*"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len($value) < 8",
+            "recognized": [
+              {
+                "type": "length",
+                "target": "string",
+                "max": 7
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD colours.* ON parcel TYPE string ASSERT string::len($value) < 8 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "counts"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "option",
+              "item": {
+                "kind": "int"
+              }
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD counts ON parcel TYPE array<none | int> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "counts",
+            "*"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value > 1",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "int",
+                "min": {
+                  "value": "1",
+                  "inclusive": false
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD counts.* ON parcel TYPE none | int ASSERT $value > 1 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "filled"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value < $this.weight"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD filled ON parcel TYPE int ASSERT $value < $this.weight PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "grade"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "value": {
+            "expr": "string::lowercase($value)",
+            "readsInput": true
+          },
+          "assert": {
+            "expr": "$value INSIDE ['a', 'b']",
+            "recognized": [
+              {
+                "type": "literals",
+                "values": [
+                  {
+                    "kind": "literal",
+                    "type": "string",
+                    "value": "a"
+                  },
+                  {
+                    "kind": "literal",
+                    "type": "string",
+                    "value": "b"
+                  }
+                ]
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD grade ON parcel TYPE string VALUE string::lowercase($value) ASSERT $value INSIDE ['a', 'b'] PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "hint"
+          ],
+          "kind": {
+            "kind": "objectLiteral",
+            "fields": [
+              {
+                "name": "kind",
+                "kind": {
+                  "kind": "string"
+                },
+                "optional": false
+              }
+            ]
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD hint ON parcel TYPE none | { kind: string } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "hint",
+            "kind"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len($value) <= 3",
+            "recognized": [
+              {
+                "type": "length",
+                "target": "string",
+                "max": 3
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD hint.kind ON parcel TYPE string ASSERT string::len($value) <= 3 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "least"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD least ON parcel TYPE int PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "maker"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": true,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD maker ON parcel TYPE string READONLY PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "marks"
+          ],
+          "kind": {
+            "kind": "object"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD marks ON parcel TYPE object PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "marks",
+            "held"
+          ],
+          "kind": {
+            "kind": "set",
+            "item": {
+              "kind": "string"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD marks.held ON parcel TYPE set<string> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "marks",
+            "held",
+            "*"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != $this.code"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD marks.held.* ON parcel TYPE string ASSERT $value != $this.code PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "value": {
+            "expr": "string::trim($value)",
+            "readsInput": true
+          },
+          "assert": {
+            "expr": "string::len($value) <= 3",
+            "recognized": [
+              {
+                "type": "length",
+                "target": "string",
+                "max": 3
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD name ON parcel TYPE string VALUE string::trim($value) ASSERT string::len($value) <= 3 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "share"
+          ],
+          "kind": {
+            "kind": "float"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value <= 0.5f",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "float",
+                "max": {
+                  "value": "0.5",
+                  "inclusive": true
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD share ON parcel TYPE float ASSERT $value <= 0.5f PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "size"
+          ],
+          "kind": {
+            "kind": "objectLiteral",
+            "fields": [
+              {
+                "name": "kind",
+                "kind": {
+                  "kind": "string"
+                },
+                "optional": false
+              },
+              {
+                "name": "unit",
+                "kind": {
+                  "kind": "string"
+                },
+                "optional": false
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD size ON parcel TYPE { kind: string, unit: string } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "size",
+            "kind"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value INSIDE ['small', 'large']",
+            "recognized": [
+              {
+                "type": "literals",
+                "values": [
+                  {
+                    "kind": "literal",
+                    "type": "string",
+                    "value": "large"
+                  },
+                  {
+                    "kind": "literal",
+                    "type": "string",
+                    "value": "small"
+                  }
+                ]
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD size.kind ON parcel TYPE string ASSERT $value INSIDE ['small', 'large'] PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "size",
+            "unit"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len($value) <= 2 AND $value != 'xx'"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD size.unit ON parcel TYPE string ASSERT string::len($value) <= 2 AND $value != 'xx' PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "steps"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "option",
+              "item": {
+                "kind": "int"
+              }
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD steps ON parcel TYPE array<none | int> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "steps",
+            "*"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value > $this.least"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD steps.* ON parcel TYPE none | int ASSERT $value > $this.least PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "weight"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "default": {
+            "mode": "create",
+            "expr": "5"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD weight ON parcel TYPE int DEFAULT 5 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "wrap"
+          ],
+          "kind": {
+            "kind": "object"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "value": {
+            "expr": "{ text: string::trim($value.text) }",
+            "readsInput": true
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD wrap ON parcel TYPE object VALUE { text: string::trim($value.text) } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "wrap",
+            "text"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len($value) <= 3",
+            "recognized": [
+              {
+                "type": "length",
+                "target": "string",
+                "max": 3
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD wrap.text ON parcel TYPE string ASSERT string::len($value) <= 3 PERMISSIONS FULL"
+        }
+      ],
+      "indexes": [],
+      "events": [],
+      "define": "DEFINE TABLE parcel TYPE NORMAL SCHEMAFULL PERMISSIONS NONE"
+    },
+    {
+      "name": "sent",
+      "type": {
+        "kind": "relation",
+        "in": [
+          "parcel"
+        ],
+        "out": [
+          "parcel"
+        ],
+        "enforced": false,
+        "lightweight": false
+      },
+      "schemafull": true,
+      "drop": false,
+      "permissions": {
+        "select": false,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "fields": [
+        {
+          "path": [
+            "in"
+          ],
+          "kind": {
+            "kind": "record",
+            "tables": [
+              "parcel"
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != $this.out"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD in ON sent TYPE record<parcel> ASSERT $value != $this.out PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "note"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != record::id($this.in)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD note ON sent TYPE string ASSERT $value != record::id($this.in) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "out"
+          ],
+          "kind": {
+            "kind": "record",
+            "tables": [
+              "parcel"
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "record::id($value) != 'none'"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD out ON sent TYPE record<parcel> ASSERT record::id($value) != 'none' PERMISSIONS FULL"
+        }
+      ],
+      "indexes": [],
+      "events": [],
+      "define": "DEFINE TABLE sent TYPE RELATION IN parcel OUT parcel SCHEMAFULL PERMISSIONS NONE"
+    },
+    {
       "name": "shelf",
       "type": {
         "kind": "normal"
@@ -1210,6 +2059,16 @@
     {
       "severity": "info",
       "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "buyer"
+      ],
+      "source": "$value != maker",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
       "table": "loan",
       "field": [
         "closed"
@@ -1292,6 +2151,26 @@
     {
       "severity": "info",
       "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "filled"
+      ],
+      "source": "$value < $this.weight",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "sent",
+      "field": [
+        "in"
+      ],
+      "source": "$value != $this.out",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
       "table": "loan",
       "field": [
         "kinds"
@@ -1346,6 +2225,28 @@
     {
       "severity": "info",
       "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "marks",
+        "held",
+        "*"
+      ],
+      "source": "$value != $this.code",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "sent",
+      "field": [
+        "note"
+      ],
+      "source": "$value != record::id($this.in)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
       "table": "loan",
       "field": [
         "note"
@@ -1361,6 +2262,16 @@
         "number"
       ],
       "source": "$value >= 1 AND $value <= 16 AND label = fn::label(year, $value)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "sent",
+      "field": [
+        "out"
+      ],
+      "source": "record::id($value) != 'none'",
       "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
     },
     {
@@ -1426,6 +2337,17 @@
     {
       "severity": "info",
       "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "size",
+        "unit"
+      ],
+      "source": "string::len($value) <= 2 AND $value != 'xx'",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
       "table": "loan",
       "field": [
         "slug"
@@ -1441,6 +2363,17 @@
         "state"
       ],
       "source": "($value = 'closed') = ($this.closing != NONE)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "steps",
+        "*"
+      ],
+      "source": "$value > $this.least",
       "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
     },
     {

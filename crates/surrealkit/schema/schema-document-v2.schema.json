@@ -439,6 +439,13 @@
 					"uniqueItems": true,
 					"items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
 				},
+				"idAssert": {
+					"description": "The ASSERT of `DEFINE FIELD id`; `$value` is the record id. The engine asks it when it creates a record, and not again on an update.",
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["expr"],
+					"properties": { "expr": { "$ref": "#/$defs/expr" } }
+				},
 				"comment": { "type": "string" },
 				"fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
 				"indexes": { "type": "array", "items": { "$ref": "#/$defs/index" } },

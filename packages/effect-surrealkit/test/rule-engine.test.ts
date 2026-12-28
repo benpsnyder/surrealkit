@@ -25,7 +25,14 @@ import {
 	engineMode,
 	startEngine,
 } from './engine.js';
-import { LoanCreate, store } from './golden/rules/index.js';
+import {
+	EngineOnly,
+	LoanCreate,
+	ParcelContent,
+	ParcelCreate,
+	ParcelRow,
+	store,
+} from './golden/rules/index.js';
 
 const { Rule } = SurrealSchema;
 const document = readJson(rulesPath);
@@ -145,6 +152,26 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 				'title',
 				'weight',
 			].map((field) => `loan.${field}`),
+			...[
+				'boxes.*.kind',
+				'buyer',
+				'colours.*',
+				'counts.*',
+				'filled',
+				'grade',
+				'hint.kind',
+				'id',
+				'marks.held.*',
+				'name',
+				'share',
+				'size.kind',
+				'size.unit',
+				'steps.*',
+				'wrap.text',
+			].map((field) => `parcel.${field}`),
+			'sent.in',
+			'sent.note',
+			'sent.out',
 			'shelf.code',
 			'shelf.row',
 		]);
@@ -217,6 +244,31 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 		60_000,
 	);
 
+	it('find a codec that refuses a missing element, or asks nothing of a set', async () => {
+		const held = (schema: Schema.Top) =>
+			compare({
+				store: { tables: { parcel: { select: schema } } },
+			});
+		const counts = (
+			await held(
+				Schema.Struct({
+					counts: Schema.Array(
+						SurrealSchema.Int.check(Schema.isGreaterThan(1)),
+					),
+					colours: SurrealSchema.SetOf(SurrealSchema.String),
+				}),
+			)
+		).filter(({ field }) => ['counts.*', 'colours.*'].includes(field));
+		expect(ruleProblems(counts)).toEqual([
+			expect.stringMatching(
+				/^parcel\.colours\.\*: .* the engine refuses .* and the codec takes/,
+			),
+			expect.stringMatching(
+				/^parcel\.counts\.\*: .* the engine takes NONE, and the codec refuses/,
+			),
+		]);
+	}, 60_000);
+
 	it('says that a rule was not compared when every value got one answer', async () => {
 		const compared = await compare({ rows: {} });
 		expect(ruleProblems(compared)).toContainEqual(
@@ -282,6 +334,125 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 					`codec ${name}`,
 				).toBe(taken);
 			}
+		},
+		60_000,
+	);
+
+	const parcel = {
+		code: 'box',
+		size: { kind: 'small', unit: 'cm' },
+		hint: { kind: 'abc' },
+		boxes: [{ kind: 'abc' }],
+		colours: new Set(['red']),
+		marks: { held: new Set(['a']) },
+		counts: [undefined, 2],
+		least: 1,
+		steps: [undefined, 2],
+		share: 0.5,
+		name: ' abc ',
+		grade: 'A',
+		wrap: { text: ' abc ' },
+		filled: 4,
+		maker: 'x',
+		buyer: 'y',
+	};
+	const parcels: ReadonlyArray<
+		readonly [change: Record<string, unknown>, taken: boolean]
+	> = [
+		[{}, true],
+		[{ size: { kind: 'huge', unit: 'cm' } }, false],
+		[{ size: { kind: 'small', unit: 'cmm' } }, false],
+		[{ size: { kind: 'small', unit: 'xx' } }, false],
+		[{ hint: undefined }, true],
+		[{ hint: { kind: 'abcd' } }, false],
+		[{ boxes: [{ kind: 'abc' }, { kind: 'abcd' }] }, false],
+		[{ colours: new Set(['red', 'turquoise']) }, false],
+		[{ marks: { held: new Set(['a', 'box']) } }, false],
+		[{ counts: [undefined, 1] }, false],
+		[{ steps: [undefined, 1] }, false],
+		[{ share: Number.NaN }, false],
+		[{ share: 0.6 }, false],
+		[{ filled: 9, weight: 10 }, true],
+		[{ filled: 9, weight: 9 }, false],
+		[{ buyer: 'x' }, false],
+	];
+	it.skipIf(engineMode === 'embedded')(
+		'agree on a CREATE and its row where a rule stands in an unusual place',
+		async () => {
+			const is = (schema: unknown) =>
+				Schema.is(schema as Schema.Codec<unknown>);
+			const answer = async (sql: string, row: unknown, key: string) => {
+				const [found] = await engine.db
+					.query(sql, { id: new RecordId('parcel', key), row })
+					.responses();
+				return found;
+			};
+			for (const [i, [change, taken]] of parcels.entries()) {
+				const row = Object.fromEntries(
+					Object.entries({ ...parcel, ...change }).filter(
+						([, value]) => value !== undefined,
+					),
+				);
+				const name = JSON.stringify(change);
+				const found = await answer(
+					'CREATE ONLY $id CONTENT $row',
+					row,
+					`p${i}`,
+				);
+				expect(found?.success, `engine ${name}`).toBe(taken);
+				expect(is(ParcelCreate)(row), `codec ${name}`).toBe(taken);
+				if (found?.success)
+					expect(
+						Schema.decodeUnknownExit(
+							ParcelRow as unknown as Schema.Codec<unknown>,
+						)(found.result)._tag,
+						`row ${name}`,
+					).toBe('Success');
+			}
+
+			// What a write cannot be asked, the engine refuses and the list names.
+			const listed = (field: string, on: string) =>
+				EngineOnly.some(
+					(rule) =>
+						rule.table === 'parcel' &&
+						rule.field === field &&
+						(rule.on as string).includes(on),
+				);
+			const without = { ...parcel, filled: 9 };
+			expect(is(ParcelCreate)(without)).toBe(true);
+			expect(
+				(await answer('CREATE ONLY $id CONTENT $row', without, 'q'))
+					?.success,
+			).toBe(false);
+			expect(listed('filled', 'create')).toBe(true);
+
+			const { maker: _, ...content } = {
+				...parcel,
+				weight: 5,
+				buyer: 'x',
+			};
+			expect(is(ParcelContent)(content)).toBe(true);
+			expect(
+				(await answer('UPDATE ONLY $id CONTENT $row', content, 'p0'))
+					?.success,
+			).toBe(false);
+			expect(listed('buyer', 'content')).toBe(true);
+
+			expect(
+				(
+					await answer(
+						'CREATE ONLY $id CONTENT $row',
+						parcel,
+						'too long a key',
+					)
+				)?.success,
+			).toBe(false);
+			expect(listed('id', 'create')).toBe(true);
+			// The rule of an id is not asked again, so the row stays readable.
+			const [renamed] = await engine.db.query<[unknown[]]>(
+				"UPDATE parcel:p0 SET code = 'p0'",
+			);
+			expect(is(ParcelRow)(renamed[0])).toBe(true);
 		},
 		60_000,
 	);

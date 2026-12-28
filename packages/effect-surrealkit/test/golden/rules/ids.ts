@@ -8,9 +8,17 @@ import type {} from "surrealdb";
 export const LoanId = SurrealSchema.RecordIdFor("loan").pipe(Schema.brand("rules/loan"));
 export type LoanId = typeof LoanId.Type;
 
+/** Record id of `parcel`. */
+export const ParcelId = SurrealSchema.RecordIdFor("parcel", { key: SurrealSchema.String }).pipe(Schema.brand("rules/parcel"));
+export type ParcelId = typeof ParcelId.Type;
+
 /** Record id of `reader` (referenced, not defined in this schema). */
 export const ReaderId = SurrealSchema.RecordIdFor("reader").pipe(Schema.brand("rules/reader"));
 export type ReaderId = typeof ReaderId.Type;
+
+/** Record id of `sent`. */
+export const SentId = SurrealSchema.RecordIdFor("sent").pipe(Schema.brand("rules/sent"));
+export type SentId = typeof SentId.Type;
 
 /** Record id of `shelf`. */
 export const ShelfId = SurrealSchema.RecordIdFor("shelf", { key: Schema.Tuple([SurrealSchema.String, SurrealSchema.Int]) }).pipe(Schema.brand("rules/shelf"));

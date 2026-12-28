@@ -38,7 +38,7 @@ import {
 	type EmitterOptions,
 	type OptionsError,
 } from './options.js';
-import { type DocumentPlan, planDocument } from './rules.js';
+import { type DocumentPlan, planDocument, unaskedOf } from './rules.js';
 import { printTable } from './tables.js';
 import { EMITTER_VERSION, PEER_VERSIONS } from './version.js';
 
@@ -749,16 +749,15 @@ const printTypes = (
 	return assemble(imports(body, scope.ids, true, ext), body);
 };
 
-/** `_engine-only.ts`: every rule no codec asks, or no write codec asks. */
+/** `_engine-only.ts`: every rule a codec does not ask, or not always. */
 const printEngineOnly = (plan: DocumentPlan): string => {
 	const entries = [...plan.types.values(), ...plan.tables.values()].flatMap(
 		({ rules }) =>
 			rules.flatMap((rule) =>
-				rule.reason === undefined
-					? []
-					: [
-							`\t{ table: ${json(rule.table)}, field: ${json(rule.path.join('.'))}, rule: ${json(rule.text)}, reason: ${json(rule.reason)}, on: ${json(rule.place === 'engine' ? 'every write' : 'create')} },`,
-						],
+				unaskedOf(rule).map(
+					({ reason, on }) =>
+						`\t{ table: ${json(rule.table)}, field: ${json(rule.path.join('.'))}, rule: ${json(rule.text)}, reason: ${json(reason)}, on: ${json(on)} },`,
+				),
 			),
 	);
 	return assemble(
@@ -766,9 +765,13 @@ const printEngineOnly = (plan: DocumentPlan): string => {
 		[
 			'/**',
 			' * The rules of this store that a codec cannot ask, each with the reason.',
-			' * Only the engine refuses what breaks one of them. `on: "create"` marks a',
-			' * rule that the codec of a stored row asks, and that of a CREATE does not.',
-			' * A Merge holds a part of a row, so it is asked no rule over several fields.',
+			' * Only the engine refuses what breaks one of them. Those of `every write` are',
+			' * in no codec. The others are asked of a stored row, and `on` names the',
+			' * writes whose codec does not ask them: `create`, `content` or both.',
+			' * Two things hold for every rule and are not listed one by one. A Merge',
+			' * holds a part of a row, so it is asked no rule over several fields. And a',
+			' * field that a write leaves out gets its DEFAULT from the engine, which then',
+			' * asks the rule of that field.',
 			' */',
 			entries.length === 0
 				? 'export const EngineOnly = [] as const satisfies ReadonlyArray<EngineOnlyRule>;'

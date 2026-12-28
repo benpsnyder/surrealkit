@@ -40,8 +40,8 @@ export interface EngineOnlyRule {
 	/** The rule, as SurrealQL. */
 	readonly rule: string;
 	readonly reason: string;
-	/** `create`: the codec of a stored row asks it, and that of a CREATE does not. */
-	readonly on: 'every write' | 'create';
+	/** The writes whose codec does not ask it; but for `every write`, that of a stored row does. */
+	readonly on: 'every write' | 'create' | 'content' | 'create and content';
 }
 
 /** Outside the operations the engine defines: the engine errors here. */
@@ -87,8 +87,13 @@ const reach = (row: unknown, path: ReadonlyArray<string>): Found[] => {
 	for (const key of path) {
 		found = found.flatMap(({ at, value }): Found[] => {
 			if (key === '*') {
-				return Array.isArray(value)
-					? value.map((item, i) => ({ at: [...at, i], value: item }))
+				// As a field without a value, a missing element is not asked.
+				return Array.isArray(value) || value instanceof Set
+					? [...value].flatMap((item, i) =>
+							item === undefined
+								? []
+								: [{ at: [...at, i], value: item }],
+						)
 					: [];
 			}
 			const next = get(value, key);

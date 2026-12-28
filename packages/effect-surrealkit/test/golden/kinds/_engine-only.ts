@@ -4,9 +4,13 @@ import type { EngineOnlyRule } from "effect-surrealkit";
 
 /**
  * The rules of this store that a codec cannot ask, each with the reason.
- * Only the engine refuses what breaks one of them. `on: "create"` marks a
- * rule that the codec of a stored row asks, and that of a CREATE does not.
- * A Merge holds a part of a row, so it is asked no rule over several fields.
+ * Only the engine refuses what breaks one of them. Those of `every write` are
+ * in no codec. The others are asked of a stored row, and `on` names the
+ * writes whose codec does not ask them: `create`, `content` or both.
+ * Two things hold for every rule and are not listed one by one. A Merge
+ * holds a part of a row, so it is asked no rule over several fields. And a
+ * field that a write leaves out gets its DEFAULT from the engine, which then
+ * asks the rule of that field.
  */
 export const EngineOnly = [
 	{ table: "DEFINE TYPE", field: "seal", rule: "$value = crypto::sha256($value)", reason: "it calls crypto::sha256, which only the engine has", on: "every write" },

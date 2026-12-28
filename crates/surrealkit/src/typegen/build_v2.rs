@@ -279,10 +279,15 @@ fn build_table(raw: RawTable, types: &TypeNames, diagnostics: &mut Vec<Diagnosti
 
 	let mut id_key = None;
 	let mut id_key_names = None;
+	let mut id_assert = None;
 	let mut fields = Vec::new();
-	for raw_field in raw.fields {
+	for mut raw_field in raw.fields {
 		let path = field_path(&raw_field.name);
 		if path == ["id"] {
+			// Taken out first: what is left besides TYPE has no place in the document.
+			id_assert = raw_field.assert.take().map(|expr| ExprClause {
+				expr,
+			});
 			(id_key, id_key_names) = build_id_key(&name, raw_field, diagnostics);
 			continue;
 		}
@@ -327,6 +332,7 @@ fn build_table(raw: RawTable, types: &TypeNames, diagnostics: &mut Vec<Diagnosti
 		permissions: raw.permissions,
 		id_key,
 		id_key_names,
+		id_assert,
 		comment: raw.comment,
 		fields,
 		indexes,
@@ -336,7 +342,7 @@ fn build_table(raw: RawTable, types: &TypeNames, diagnostics: &mut Vec<Diagnosti
 }
 
 /// The key kind declared by `DEFINE FIELD id`, and the names of its parts when the type names
-/// them. Clauses other than `TYPE` are ignored with a warning. Without `TYPE` the key is
+/// them. Clauses other than `TYPE` are ignored with a warning; the caller keeps the `ASSERT`. Without `TYPE` the key is
 /// `any`, with the info `field-kind-undeclared`.
 ///
 /// SurrealDB 4.0 lets the type name the parts of the key (`TYPE [city: string, at: datetime]`).
@@ -374,7 +380,7 @@ fn build_id_key(
 				Severity::Warning,
 				codes::FIELD_ID_CLAUSES_IGNORED,
 				source.clone(),
-				"`DEFINE FIELD id` carries clauses besides TYPE; only the key kind is used.",
+				"`DEFINE FIELD id` carries clauses besides TYPE and ASSERT; they are not used.",
 			)));
 		}
 		if raw.key_components.is_some() {
@@ -392,7 +398,7 @@ fn build_id_key(
 			Severity::Warning,
 			codes::FIELD_ID_CLAUSES_IGNORED,
 			source.clone(),
-			"`DEFINE FIELD id` carries clauses besides TYPE; only the key kind is used.",
+			"`DEFINE FIELD id` carries clauses besides TYPE and ASSERT; they are not used.",
 		)));
 	}
 	let names = match id_key_names(&parsed.kind, raw.key_components, text_names) {

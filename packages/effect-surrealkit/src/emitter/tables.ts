@@ -146,6 +146,35 @@ export const infoOf = (fieldNode: FieldNode): Info => {
 const admitsNone = (info: Info): boolean =>
 	info.optional || (!info.untypedParent && admitsNoneKind(info.kind));
 
+/** The nodes from a top-level field to the one at `path`. */
+export const nodesOn = (
+	root: FieldNode,
+	path: ReadonlyArray<string>,
+): ReadonlyArray<FieldNode> => {
+	const nodes: FieldNode[] = [];
+	let at: FieldNode | undefined = root;
+	for (const key of path) {
+		at = at.children.get(key);
+		if (at === undefined) break;
+		nodes.push(at);
+	}
+	return nodes;
+};
+
+/** One end of a relation, which a write has beside its fields. */
+export const isEndpoint = (table: Table, name: string): boolean =>
+	table.type.kind === 'relation' && (name === 'in' || name === 'out');
+
+/**
+ * A field rule leaves a mark where its check is printed, so that a module can
+ * be asked which rules it has: by its text, and not by what was called. No
+ * schema text holds a NUL, and {@link printTable} takes the marks out.
+ */
+const mark = (rule: number): string => `/*\0${rule}*/`;
+const MARK = /\/\*\0(\d+)\*\//g;
+export const marksIn = (text: string): ReadonlySet<number> =>
+	new Set([...text.matchAll(MARK)].map(([, rule]) => Number(rule)));
+
 /** Contract section 7, first match wins within each operation. */
 const derivePresence = (
 	info: Info,
@@ -265,8 +294,6 @@ export class TablePrinter {
 		readonly visible = false,
 		/** Which rule of the table goes where; none while the plan is made. */
 		readonly plan: TablePlan = { rules: [], inexact: [] },
-		/** The rules this printer has printed, for the audit of a table. */
-		readonly asked: Set<PlannedRule> = new Set(),
 	) {
 		this.root = buildTree(
 			table.fields.map((field) => {
@@ -331,10 +358,44 @@ export class TablePrinter {
 			: presence;
 	}
 
-	private rulesAt(path: ReadonlyArray<string>): PlannedRule[] {
+	/** The rules printed with a field in an operation, by their number. */
+	private rulesAt(
+		{ path, children }: FieldNode,
+		operation: Operation,
+		element: boolean,
+	): ReadonlyArray<readonly [number, PlannedRule]> {
 		const key = path.join('\0');
-		return this.plan.rules.filter(
-			(rule) => rule.place === 'field' && rule.path.join('\0') === key,
+		// A Merge holds a part of an object, which a rule over the whole object
+		// cannot judge.
+		const partial =
+			operation === 'merge' &&
+			!element &&
+			[...children.keys()].some((child) => child !== '*');
+		return [...this.plan.rules.entries()].filter(
+			([, rule]) =>
+				rule.place === 'field' &&
+				rule.path.join('\0') === key &&
+				!partial &&
+				(operation === 'select' || rule.stored !== true),
+		);
+	}
+
+	/**
+	 * Whether the schema of an operation must hold a rule: the operation has
+	 * every field on the way to it.
+	 */
+	holds(rule: PlannedRule, operation: Operation): boolean {
+		let element = false;
+		const nodes = nodesOn(this.root, rule.path);
+		for (const node of nodes) {
+			if (node.key === '*') element = true;
+			else if (this.presence(node, operation, element) === 'excluded')
+				return false;
+		}
+		const last = nodes[nodes.length - 1];
+		return (
+			last !== undefined &&
+			this.rulesAt(last, operation, element).some(([, r]) => r === rule)
 		);
 	}
 
@@ -381,7 +442,7 @@ export class TablePrinter {
 			(elementNode.children.size > 0 ||
 				this.rulesWithin(elementNode.path) ||
 				(openCollection && infoOf(elementNode).kind !== undefined))
-				? this.field(elementNode, operation, indent, true)
+				? this.element(elementNode, operation, indent)
 				: undefined;
 		if (info.kind === undefined) {
 			// A required child makes the engine insist on an object closed over
@@ -396,23 +457,35 @@ export class TablePrinter {
 			...(object !== undefined && { object }),
 			...(item !== undefined && { item }),
 		});
-		const refined = applyRefinements(
-			printed,
-			info.kind,
-			info.recognized,
-			ctx,
-		);
-		const rules = this.rulesAt(fieldNode.path);
-		for (const rule of rules) this.asked.add(rule);
-		// A Merge holds a part of an object, which a rule over the whole object
-		// cannot judge.
-		const partial = operation === 'merge' && !element && named.length > 0;
-		const checks = partial
-			? []
-			: rules.flatMap(({ check }) =>
-					check === undefined ? [] : [check],
-				);
-		return withChecks(refined, checks);
+		const rules = this.rulesAt(fieldNode, operation, element);
+		// A rule without a check of its own is what the compiler recognised.
+		const refined = rules.some(([, { check }]) => check === undefined)
+			? applyRefinements(printed, info.kind, info.recognized, ctx)
+			: printed;
+		return `${rules.map(([i]) => mark(i)).join('')}${withChecks(
+			refined,
+			rules.flatMap(([, { check }]) =>
+				check === undefined ? [] : [check],
+			),
+		)}`;
+	}
+
+	/** The schema of the elements of a list, one of which may be missing. */
+	private element(
+		fieldNode: FieldNode,
+		operation: Operation,
+		indent: number,
+	): string {
+		const code = this.field(fieldNode, operation, indent, true);
+		return infoOf(fieldNode).optional
+			? unarySchema(
+					this.world === 'json'
+						? 'Schema.NullOr'
+						: 'Schema.UndefinedOr',
+					code,
+					this.options.pipeable,
+				)
+			: code;
 	}
 
 	object(
@@ -654,7 +727,6 @@ export const printTable = (input: TableInput): string => {
 		return alias && key !== undefined ? [{ key, alias }] : [];
 	});
 	const { plan } = input;
-	const asked = new Set<PlannedRule>();
 	const printer = new TablePrinter(
 		table,
 		scope,
@@ -662,7 +734,6 @@ export const printTable = (input: TableInput): string => {
 		'native',
 		false,
 		plan,
-		asked,
 	);
 	const fields = printer.topLevel();
 	const operations: ReadonlyArray<Operation> = printer.lightweight
@@ -701,7 +772,13 @@ export const printTable = (input: TableInput): string => {
 		.filter((field) => !sharedKeys.has(field.key))
 		.map(
 			(field) =>
-				`\`${field.key}\` (${varianceReason(codes.get(field.key))})`,
+				`\`${field.key}\` (${
+					plan.rules.some(
+						(rule) => rule.stored && rule.path[0] === field.key,
+					)
+						? 'its members are those of the stored value, which the engine computes'
+						: varianceReason(codes.get(field.key))
+				})`,
 		);
 	const doc = (summary: string): string[] =>
 		variant.length === 0
@@ -990,22 +1067,27 @@ export const printTable = (input: TableInput): string => {
 		...(relationType === undefined ? [] : [`\tedge: ${pascal}Edge,`]),
 		'});',
 	);
-	lines.push(
-		'',
-		...printJsonWorld(
-			input,
-			fields,
-			endpoint,
-			relationType,
-			parts.map((part) => [part.name, partCode(part, 'json')] as const),
-			(code) => rowRules.checked(code, 'select'),
-		),
+	const jsonWorld = printJsonWorld(
+		input,
+		fields,
+		endpoint,
+		relationType,
+		parts.map((part) => [part.name, partCode(part, 'json')] as const),
+		(code) => rowRules.checked(code, 'select'),
 	);
-	// The last guard of "nothing is lost": a rule the plan gave to a field
-	// that this module did not print.
-	const lost = plan.rules.filter(
-		(rule) => rule.place === 'field' && !asked.has(rule),
-	);
+	// The last guard of "nothing is lost": each rule the plan gives to a field
+	// is looked for in the text of every codec that has the field.
+	const inJson = marksIn(jsonWorld.join('\n'));
+	const lost = plan.rules.filter((rule, i) => {
+		if (rule.place !== 'field') return false;
+		const perCode = codes.get(rule.path[0] as string);
+		const holding = operations.filter((op) => printer.holds(rule, op));
+		return (
+			holding.length === 0 ||
+			holding.some((op) => !marksIn(perCode?.get(op) ?? '').has(i)) ||
+			(holding.includes('select') && !inJson.has(i))
+		);
+	});
 	if (lost.length > 0) {
 		throw new Error(
 			`defect of the generator: ${lost
@@ -1016,7 +1098,8 @@ export const printTable = (input: TableInput): string => {
 				.join('; ')} is in no codec`,
 		);
 	}
-	return lines.join('\n');
+	lines.push('', ...jsonWorld);
+	return lines.join('\n').replace(MARK, '');
 };
 
 /** The parameters of a row rule: it may read one of the two only. */

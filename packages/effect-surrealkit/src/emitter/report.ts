@@ -17,6 +17,7 @@ import {
 	type Problem,
 	planDocument,
 	type UsedException,
+	unaskedOf,
 } from './rules.js';
 
 export interface RuleCounts {
@@ -33,8 +34,9 @@ export interface RuleCounts {
 	readonly row: number;
 	/** The parts only the engine asks. */
 	readonly engine: number;
-	/** The parts of `row` that the codec of a CREATE does not ask. */
+	/** The parts a codec asks, and that of a CREATE or a CONTENT does not, or not always. */
 	readonly notOnCreate: number;
+	readonly notOnContent: number;
 }
 
 export interface StoreReport {
@@ -49,6 +51,8 @@ export interface StoreReport {
 	readonly inexact: ReadonlyArray<InexactField>;
 	readonly rules: RuleCounts;
 	readonly engineOnly: ReadonlyArray<PlannedRule>;
+	/** The rules a codec asks, and not of every write. */
+	readonly unasked: ReadonlyArray<PlannedRule>;
 	/** The exceptions the options name, and that apply. */
 	readonly exceptions: ReadonlyArray<UsedException>;
 	/** What stops a generation with these options. */
@@ -104,10 +108,14 @@ export const report = (
 				row: count((rule) => rule.place === 'row'),
 				engine: count((rule) => rule.place === 'engine'),
 				notOnCreate: count(
-					(rule) => rule.place === 'row' && rule.reason !== undefined,
+					(rule) => rule.unasked?.create !== undefined,
+				),
+				notOnContent: count(
+					(rule) => rule.unasked?.content !== undefined,
 				),
 			},
 			engineOnly: rules.filter((rule) => rule.place === 'engine'),
+			unasked: rules.filter((rule) => rule.unasked !== undefined),
 			exceptions: plan.exceptions,
 			problems: plan.problems,
 		};
@@ -134,7 +142,8 @@ export const formatReport = (store: StoreReport): string => {
 		...(store.types > 0 ? [`  named types  ${store.types}`] : []),
 		`  fields       ${store.fields}${store.types > 0 ? ' with the types' : ''}, ${store.exact} with an exact type`,
 		`  rules        ${rules.asserts}: ${rules.whole} in the codec, ${rules.partly} partly, ${rules.engineOnly} engine-only`,
-		`  their parts  ${rules.field} asked of a field, ${rules.row} of a row (${rules.notOnCreate} not at CREATE), ${rules.engine} engine-only`,
+		`  their parts  ${rules.field} asked of a field, ${rules.row} of a row, ${rules.engine} engine-only`,
+		`  left to the engine in a write: ${rules.notOnCreate} at CREATE, ${rules.notOnContent} at CONTENT`,
 		`  exceptions   ${store.exceptions.length}`,
 		...list('tables that take fields without a type', store.open),
 		...list(
@@ -154,7 +163,17 @@ export const formatReport = (store: StoreReport): string => {
 		...list(
 			'exceptions',
 			store.exceptions.map(
-				(used) => `${used.field}: ${used.what}: ${used.reason}`,
+				(used) =>
+					`${used.field}: ${used.what}${used.problem === undefined ? '' : ` (${used.problem})`}: ${used.reason}`,
+			),
+		),
+		...list(
+			'asked of a stored row, and not of every write',
+			store.unasked.flatMap((rule) =>
+				unaskedOf(rule).map(
+					({ reason, on }) =>
+						`${at(rule.table, rule.path)}: ${rule.text}: on ${on}: ${reason}`,
+				),
 			),
 		),
 		...list(

@@ -483,8 +483,13 @@ export const refinementApplies = (
 			// Effect's range checks take a number; a decimal is an object.
 			if (kind.kind !== 'int' && kind.kind !== 'float') return false;
 			const bigint = kind.kind === 'int' && ctx.profile.int === 'bigint';
-			// NaN is the greatest number: a float without a maximum may be NaN.
-			if (kind.kind === 'float' && refinement.max === undefined)
+			// NaN is the greatest number. Effect's checks refuse it below a
+			// minimum and let it past a maximum, so only the two together
+			// answer as the engine does.
+			if (
+				kind.kind === 'float' &&
+				(refinement.min === undefined || refinement.max === undefined)
+			)
 				return false;
 			return (['min', 'max'] as const).every(
 				(side) =>

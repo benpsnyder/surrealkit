@@ -334,6 +334,11 @@ export const Table = Schema.Struct({
 			Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)),
 		).check(Schema.isMinLength(1)),
 	),
+	/**
+	 * The ASSERT of `DEFINE FIELD id`, over the record id. The engine asks it
+	 * when it creates a record, and not again on an update.
+	 */
+	idAssert: Schema.optionalKey(Schema.Struct({ expr: Expr })),
 	comment: Schema.optionalKey(Schema.String),
 	fields: Schema.Array(Field),
 	indexes: Schema.Array(Index),

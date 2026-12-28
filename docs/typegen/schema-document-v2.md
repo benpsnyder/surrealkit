@@ -206,6 +206,7 @@ Normalisation rules (each MUST be applied):
   "permissions": { "select": true, "create": "$auth.id = id", "update": "$auth.id = id", "delete": false },
   "idKey": { "kind": "objectLiteral", "fields": [ … ] },                           // when `id` is declared
   "idKeyNames": ["city", "at"],                                                    // when `id` names its parts
+  "idAssert": { "expr": "record::id($value) = 'this'" },                           // when `id` has an ASSERT
   "comment": "…",
   "fields": [ … ], "indexes": [ … ], "events": [ … ],
   "define": "DEFINE TABLE …"                                                       // evidence, optional
@@ -231,10 +232,14 @@ Normalisation rules (each MUST be applied):
 - `changefeed.expiry` is the engine-normalised duration (`7d` is returned as `1w`).
 - The engine's internal table `id` counter is never copied.
 - `idKey` is the kind of `DEFINE FIELD id`. The `id` field itself does not appear in
-  `fields`. If it carries any clause besides `TYPE` and default permissions, the clauses
+  `fields`. If it carries any clause besides `TYPE`, `ASSERT` and default permissions, the clauses
   are ignored with warning `field-id-clauses-ignored`. Without `TYPE`, `idKey` is `any`
   (info `field-kind-undeclared`). `record<…>` is not a valid key kind;
   the engine rejects it (`rejected/id-record-kind.surql`).
+- `idAssert` is present when `DEFINE FIELD id` has an `ASSERT`: its text, over the record id
+  (`$value` is `reading:…`, not the key). The engine asks it when it creates a record and not
+  again on an update, so a stored row may break an `idAssert` that reads other fields. It is
+  an additive v2 extension like `idKeyNames` (section 13) and part of the digest.
 - `idKeyNames` is present when `DEFINE FIELD id` names the parts of a tuple key, which
   SurrealDB 4.0 allows: `DEFINE FIELD id ON reading TYPE [city: string, at: datetime]` gives
   `"idKey": { "kind": "tuple", "items": [{ "kind": "string" }, { "kind": "datetime" }] }` and
@@ -612,7 +617,7 @@ reason, in its configuration. Codes are stable identifiers; reasons are not.
 | `object-without-fields` | error | On a SCHEMAFULL table, an `object` field (also under `option`/`\| null`, or the element of an `array`/`set`) that is not FLEXIBLE and has no declared fields. SurrealDB 3.2 and 3.3 refuse every undeclared key of it, so it holds only `{}` (evidence: `semantics/objects.surql`). A FLEXIBLE array opens its elements. |
 | `field-name-run-together` | warning | A top-level field name is an object field's name run straight into a lowercase word (`envelopealgorithm` beside `envelope`): perhaps a child path missing its dot. Heuristic. |
 | `definition-unsupported` | warning | INFO returned an entry in a category this contract does not model (e.g. models). |
-| `field-id-clauses-ignored` | warning | `DEFINE FIELD id` carries clauses other than `TYPE`. |
+| `field-id-clauses-ignored` | warning | `DEFINE FIELD id` carries clauses other than `TYPE` and `ASSERT`. |
 | `field-id-components-ignored` | warning | Schema version 1 only: `DEFINE FIELD id` names the parts of the record id, which version 1 has no place for. The id is its plain tuple there; version 2 carries the names (`idKeyNames`). |
 | `field-computed-kind-undeclared` | warning | `COMPUTED` without `TYPE`. |
 | `field-value-input-conditional` | warning | `VALUE` reads `$value`/`$input` and has a fallback; conservative contract applied. |

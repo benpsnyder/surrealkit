@@ -2,6 +2,8 @@
 
 export * from "./ids.js";
 export * from "./loan.js";
+export * from "./parcel.js";
+export * from "./sent.js";
 export * from "./shelf.js";
 export * from "./functions.js";
 export { EngineOnly } from "./_engine-only.js";

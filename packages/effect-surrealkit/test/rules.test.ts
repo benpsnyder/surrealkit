@@ -7,9 +7,15 @@ import { Effect, Schema } from 'effect';
 import * as SurrealSchema from 'effect-surrealkit';
 import { RecordId } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
-import type { SurrealFunction } from '../src/emitter/document.js';
+import { IdRegistry, ModuleScope } from '../src/emitter/context.js';
+import {
+	decodeDocument,
+	type SurrealFunction,
+} from '../src/emitter/document.js';
 import { formatReport, generate, report } from '../src/emitter/index.js';
 import { limitsOf, parseRule } from '../src/emitter/rule.js';
+import { planDocument } from '../src/emitter/rules.js';
+import { printTable } from '../src/emitter/tables.js';
 import { readJson, rulesPath } from './documents.js';
 import {
 	EngineOnly,
@@ -28,6 +34,7 @@ interface FieldInput {
 	readonly optional?: boolean;
 	readonly flexible?: boolean;
 	readonly assert?: string;
+	readonly recognized?: ReadonlyArray<unknown>;
 	readonly default?: string;
 }
 
@@ -35,6 +42,8 @@ interface FieldInput {
 const documentOf = (...fields: ReadonlyArray<FieldInput>) => {
 	const document = readJson(rulesPath) as {
 		tables: Array<Record<string, unknown>>;
+		functions: Array<Record<string, unknown>>;
+		types?: Array<Record<string, unknown>>;
 	};
 	const [table] = document.tables;
 	document.tables = [
@@ -42,13 +51,18 @@ const documentOf = (...fields: ReadonlyArray<FieldInput>) => {
 			...table,
 			name: 't',
 			fields: fields.map(
-				({ path, assert, default: value, ...field }) => ({
+				({ path, assert, recognized, default: value, ...field }) => ({
 					path: path.split('.'),
 					optional: false,
 					flexible: false,
 					readonly: false,
 					inline: false,
-					...(assert !== undefined && { assert: { expr: assert } }),
+					...(assert !== undefined && {
+						assert: {
+							expr: assert,
+							...(recognized !== undefined && { recognized }),
+						},
+					}),
 					...(value !== undefined && {
 						default: { expr: value, always: false },
 					}),
@@ -82,6 +96,27 @@ const refusal = async (
 	expect(text).toMatch(/^failed: /);
 	return text;
 };
+
+const fn = (name: string, body: string, kind = 'string') => ({
+	name,
+	args: [
+		{
+			name: 'x',
+			kind: kind === 'array' ? { kind, item: string } : { kind },
+			optional: true,
+			omittable: false,
+		},
+	],
+	block: `{ RETURN ${body} }`,
+	permissions: true,
+});
+const type = (name: string, kind: unknown, ...asserts: string[]) => ({
+	name,
+	kind,
+	optional: false,
+	asserts,
+	permissions: true,
+});
 
 describe('exact types', () => {
 	it.each<[FieldInput, string, string]>([
@@ -207,6 +242,120 @@ describe('rules', () => {
 		);
 	});
 
+	// The engine runs none of these on a row without `a`, and takes it.
+	it.each([
+		['$this.a != NONE'],
+		['a != NONE'],
+		['($this.a = NONE) = ($this.b = NONE)'],
+		['fn::has($value)'],
+		['!fn::lacks(fn::same($this.a))'],
+		['$value OR b'],
+		['IF $value { true } ELSE { b != NONE }'],
+		['$value NOT IN [NONE]'],
+		['type::is_none($value) = false'],
+		['$value != NONE AND $value = (SELECT VALUE b FROM ONLY t LIMIT 1)'],
+		['$value != NONE OR b = (SELECT VALUE b FROM ONLY t LIMIT 1)'],
+		['$value != NONE AND count(->likes->t) > 0'],
+	])('refuses %s, which says the same in another way', async (assert) => {
+		const document = sleepingField(assert);
+		document.functions = [
+			fn('fn::has', '$x != NONE'),
+			fn('fn::lacks', '$x = NONE'),
+			fn('fn::same', '$x'),
+		];
+		const text = await refusal(document);
+		expect(text).toContain('t.a');
+		expect(text).toContain('says something about a missing value');
+	});
+
+	it.each([
+		['$value = NONE OR b != NONE'],
+		['fn::lacks($value) OR b != NONE'],
+		['b != NONE'],
+		['array::len($value[WHERE $this != NONE]) = 1'],
+		['array::all($value, |$value| $value != NONE)'],
+		['$value = (SELECT VALUE b FROM ONLY t WHERE b != NONE LIMIT 1)'],
+	])('takes %s, which does its work whenever a value is there', async (assert) => {
+		const document = documentOf(
+			{
+				path: 'a',
+				kind: { kind: 'array', item: string },
+				optional: true,
+				assert,
+			},
+			{ path: 'b', kind: string, optional: true },
+		);
+		document.functions = [fn('fn::lacks', '$x = NONE', 'array')];
+		expect(await generated(document)).not.toMatch(/^failed/);
+	});
+
+	it('refuses a sleeping rule below a parent that may be missing', async () => {
+		const below = (assert: string, optional = true) =>
+			documentOf(
+				{ path: 'o', kind: { kind: 'object' }, optional },
+				{ path: 'o.a', kind: string, assert },
+				{ path: 'o.b', kind: string, optional: true },
+			);
+		for (const [rule, advice] of [
+			['$this.o != NONE', 'says something about a missing value'],
+			['$before = NONE OR $value = $before', 'compares with `$before`'],
+		] as const) {
+			expect(await refusal(below(rule))).toContain(advice);
+			expect(await generated(below(rule, false))).not.toMatch(/^failed/);
+		}
+		// Of another field in the same parent.
+		expect(await generated(below('$this.o.b != NONE'))).not.toMatch(
+			/^failed/,
+		);
+	});
+
+	it('refuses a rule about a missing value in a named type', async () => {
+		const document = documentOf({
+			path: 'a',
+			kind: { kind: 'named', name: 'm' },
+			optional: true,
+		});
+		document.types = [type('m', string, '$value != NONE')];
+		expect(await refusal(document)).toContain(
+			'DEFINE TYPE m: the rule `$value != NONE` says something about a missing value',
+		);
+	});
+
+	it('names each problem of one rule, and an exception excuses one', async () => {
+		const document = documentOf({
+			path: 'a',
+			kind: { kind: 'float' },
+			optional: true,
+			assert: '$value != NONE OR $value = 1dec',
+		});
+		const rule = '$value != NONE OR $value = 1dec';
+		const named = (...problems: ReadonlyArray<string>) => ({
+			exceptions: problems.map((problem) => ({
+				field: 't.a',
+				rule,
+				problem,
+				reason: `known ${problem}`,
+			})),
+		});
+		const both = await refusal(document);
+		expect(both).toContain('problem: "absence"');
+		expect(both).toContain('problem: "grammar"');
+		expect(await refusal(document, named('absence'))).toContain(
+			'compares a float with a decimal',
+		);
+		expect(await refusal(document, named('grammar'))).toContain(
+			'says something about a missing value',
+		);
+		const files = await generated(document, named('absence', 'grammar'));
+		// The reason of the grammar stays beside the one that was given.
+		expect(files).toMatch(
+			/reason: "[^"]*compares a float with a decimal[^"]*known grammar/,
+		);
+		expect(
+			await refusal(document, named('absence', 'grammar', 'change')),
+		).toContain('names nothing that needs one');
+	});
+
 	it('takes the usual guard of an optional field', async () => {
 		expect(
 			await generated(
@@ -226,7 +375,12 @@ describe('rules', () => {
 		const rule = /rule: ("(?:[^"\\]|\\.)*")/.exec(text)?.[1] as string;
 		const files = await generated(document, {
 			exceptions: [
-				{ field: 't.a', rule: JSON.parse(rule), reason: 'an old rule' },
+				{
+					field: 't.a',
+					rule: JSON.parse(rule),
+					problem: 'grammar',
+					reason: 'an old rule',
+				},
 			],
 		});
 		expect(files).toContain('named as an exception: an old rule');
@@ -241,12 +395,149 @@ describe('rules', () => {
 			'loan.revision every write',
 			'loan.shelf_code every write',
 			'loan.slug create',
-			'shelf.code create',
-			'shelf.row create',
+			// Asked of both writes, once each one holds what the rule reads.
+			'parcel.filled create',
+			'parcel.buyer content',
+			'shelf.code create and content',
+			'shelf.row create and content',
 		]);
 		// The other part of the same ASSERT stays in the codec.
 		const is = Schema.is(LoanFields.revision);
 		expect([is(0), is(1)]).toEqual([false, true]);
+	});
+
+	it('splits a rule at its ANDs also when a part reads other rows', async () => {
+		const text = await generated(
+			documentOf({
+				path: 'a',
+				kind: string,
+				assert: "$value != 'x' AND $value = (SELECT VALUE a FROM ONLY t LIMIT 1) AND count(->likes[WHERE n > 1]->t.a) = 0",
+			}),
+		);
+		expect(text).toContain('Rule.field("a", "$value != \'x\'"');
+		expect(text).toContain(
+			'rule: "$value = (SELECT VALUE a FROM ONLY t LIMIT 1)", reason: "it runs SELECT, so it reads other rows"',
+		);
+		expect(text).toContain(
+			'rule: "count(->likes[WHERE n > 1]->t.a) = 0", reason: "it follows a relation',
+		);
+	});
+
+	// `{ … }` prints itself, so a check of its child has no place in it.
+	const literal = {
+		kind: 'objectLiteral',
+		fields: [{ name: 'k', kind: string, optional: false }],
+	};
+	const short = {
+		assert: 'string::len($value) <= 3',
+		recognized: [{ type: 'length', target: 'string', max: 3 }],
+	};
+	it.each<[string, FieldInput, string]>([
+		['an object', { path: 'p', kind: literal }, 'p.k'],
+		[
+			'an optional one',
+			{ path: 'p', kind: literal, optional: true },
+			'p.k',
+		],
+		[
+			'a list of them',
+			{ path: 'p', kind: { kind: 'array', item: literal } },
+			'p.*.k',
+		],
+		[
+			'one or NULL',
+			{
+				path: 'p',
+				kind: { kind: 'union', variants: [literal, { kind: 'null' }] },
+			},
+			'p.k',
+		],
+	])('keeps the rule of a child of %s', async (_, parent, path) => {
+		for (const rule of [short, { assert: "$value != 'abcd'" }]) {
+			// The engine lists the elements of a list as a field of their own.
+			const elements = path.includes('*')
+				? [{ path: 'p.*', kind: literal }]
+				: [];
+			const text = await generated(
+				documentOf(parent, ...elements, {
+					path,
+					kind: string,
+					...rule,
+				}),
+			);
+			const at = JSON.stringify(path.split('.')).replaceAll(',', ', ');
+			expect(text).toContain(`SurrealSchema.Rule.row(${at}, `);
+		}
+	});
+
+	it('does not print a module that lacks a rule of its plan', async () => {
+		const document = await Effect.runPromise(
+			decodeDocument(
+				documentOf(
+					{ path: 'p', kind: literal },
+					{ path: 'p.k', kind: string, assert: "$value != 'abcd'" },
+				),
+			),
+		);
+		const options = { store: 'x' };
+		const plan = planDocument(document, options).tables.get('t');
+		const [table] = document.tables;
+		if (plan === undefined || table === undefined) throw new Error('no t');
+		const print = (rules: typeof plan.rules) =>
+			printTable({
+				table,
+				scope: new ModuleScope(new IdRegistry(document, {}), []),
+				options,
+				plan: { ...plan, rules },
+				relations: { in: [], out: [] },
+			});
+		expect(print(plan.rules)).toContain('Rule.row(["p", "k"]');
+		// A plan that gives the rule to a field that is printed by its parent.
+		expect(() =>
+			print(plan.rules.map((rule) => ({ ...rule, place: 'field' }))),
+		).toThrow("t.p.k: $value != 'abcd' is in no codec");
+	});
+
+	it('asks of a function what the engine asks of its arguments and result', async () => {
+		const called = (
+			assert: string,
+			functions: ReadonlyArray<ReturnType<typeof fn>>,
+			kind: unknown = int,
+		) => {
+			const document = documentOf({ path: 'a', kind, assert });
+			document.functions = [...functions];
+			document.types = [type('m', int, '$value > 1')];
+			return document;
+		};
+		const named = { kind: 'named', name: 'm' };
+		const small = {
+			...fn('fn::small', '$x < 10', 'int'),
+			args: [
+				{ name: 'x', kind: named, optional: false, omittable: false },
+			],
+		};
+		expect(await refusal(called('fn::small($value)', [small]))).toContain(
+			'fn::small takes m as $x, and the type `m` has rules',
+		);
+		// A value of the very type has passed its rules.
+		expect(
+			await generated(called('fn::small($value)', [small], named)),
+		).not.toMatch(/^failed/);
+		const returns = (kind: unknown) => ({
+			...fn('fn::it', '$x', 'int'),
+			returns: kind,
+		});
+		expect(
+			await refusal(
+				called('fn::it($value)', [returns({ kind: 'bool' })]),
+			),
+		).toContain('fn::it returns bool, and its body gives int');
+		expect(
+			await refusal(called('fn::it($value) > 0', [returns(named)])),
+		).toContain('the type `m` has rules');
+		expect(
+			await generated(called('fn::it($value) > 0', [returns(int)])),
+		).not.toMatch(/^failed/);
 	});
 
 	it('loses no recognised rule of a kind Effect has no check for', () => {

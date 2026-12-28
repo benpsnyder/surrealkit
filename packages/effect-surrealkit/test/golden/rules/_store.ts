@@ -4,6 +4,8 @@ import * as SurrealSchema from "effect-surrealkit";
 import type {} from "surrealdb";
 import { fn_even, fn_is_day, fn_known, fn_label } from "./functions.js";
 import { LoanTable } from "./loan.js";
+import { ParcelTable } from "./parcel.js";
+import { SentEdge, SentTable } from "./sent.js";
 import { ShelfTable } from "./shelf.js";
 
 /** The type of `store`. Each entry names its descriptor, so a declaration file refers to the descriptors instead of copying them. */
@@ -11,10 +13,14 @@ export interface Store {
 	readonly name: "rules";
 	readonly tables: {
 		readonly loan: typeof LoanTable;
+		readonly parcel: typeof ParcelTable;
+		readonly sent: typeof SentTable;
 		readonly shelf: typeof ShelfTable;
 	};
 	readonly views: SurrealSchema.NoEntries;
-	readonly edges: SurrealSchema.NoEntries;
+	readonly edges: {
+		readonly sent: typeof SentEdge;
+	};
 	readonly functions: {
 		readonly "fn::even": typeof fn_even;
 		readonly "fn::is_day": typeof fn_is_day;
@@ -28,10 +34,14 @@ export const store: Store = SurrealSchema.store({
 	name: "rules",
 	tables: {
 		loan: LoanTable,
+		parcel: ParcelTable,
+		sent: SentTable,
 		shelf: ShelfTable,
 	},
 	views: {},
-	edges: {},
+	edges: {
+		sent: SentEdge,
+	},
 	functions: {
 		"fn::even": fn_even,
 		"fn::is_day": fn_is_day,

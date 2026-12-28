@@ -31,9 +31,11 @@ const Reason = Schema.String.check(Schema.isMinLength(1));
 
 /**
  * One field the generator would stop at, named: a type that is not exact
- * (`type`, as the error spells it) or a rule the codec cannot ask or the
- * engine does not run (`rule`, as the error spells it), with the reason why
- * it stays. An exception that names nothing is an error.
+ * (`type`, as the error spells it) or one `problem` of a rule (`rule`, as the
+ * error spells it), with the reason why it stays. The problems are `absence`
+ * and `change`, where the engine does not run the rule, and `grammar`, where
+ * the codec cannot ask it. An exception excuses only what it names, and one
+ * that names nothing is an error.
  */
 const FieldException = Schema.Union([
 	Schema.Struct({
@@ -44,6 +46,7 @@ const FieldException = Schema.Union([
 	Schema.Struct({
 		field: Schema.String,
 		rule: Schema.String,
+		problem: Schema.Literals(['absence', 'change', 'grammar']),
 		reason: Reason,
 	}),
 ]);

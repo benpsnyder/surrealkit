@@ -44,7 +44,7 @@ import {
 	TYPE_TABLE,
 } from '../emitter/rules.js';
 import { isDateText } from '../internal/date-text.js';
-import { type RuleNote, RuleNoteId } from '../rule.js';
+import { distinct, type RuleNote, RuleNoteId } from '../rule.js';
 import { TestDatabase } from './database.js';
 import { TestingError } from './errors.js';
 
@@ -376,6 +376,15 @@ const poolsOf = (
 						Array(length).fill(items[length % items.length]),
 					]);
 				}
+				case 'set':
+					return of({ ...kind, kind: 'array' }, bigint)
+						.map((items) => distinct(items))
+						.filter(
+							({ length }) =>
+								kind.length === undefined ||
+								length === kind.length,
+						)
+						.map((items) => new Set(items));
 				case 'tuple': {
 					const items = kind.items.map((item) => of(item, bigint));
 					return Array.from({ length: 24 }, () => items.map(from));
@@ -425,6 +434,7 @@ const kindAt = (kind: Kind, path: ReadonlyArray<string>): Kind | undefined => {
 			}
 			return undefined;
 		case 'array':
+		case 'set':
 			return key === '*' ? kindAt(kind.item, rest) : undefined;
 		case 'objectLiteral': {
 			const field = kind.fields.find(({ name }) => name === key);
@@ -440,25 +450,45 @@ const kindAt = (kind: Kind, path: ReadonlyArray<string>): Kind | undefined => {
 	}
 };
 
-/** `holder` with `value` at `path`, its parents made where they are missing. */
+/** Whether a kind is a set, also one that may be missing. */
+const isSet = (kind: Kind | undefined): boolean =>
+	kind?.kind === 'set' ||
+	(kind?.kind === 'option' && isSet(kind.item)) ||
+	(kind?.kind === 'union' && kind.variants.some(isSet));
+
+/** The items of a list or a set. */
+const itemsIn = (value: unknown): ReadonlyArray<unknown> | undefined =>
+	Array.isArray(value)
+		? value
+		: value instanceof Set
+			? [...value]
+			: undefined;
+
+/** `holder` of a kind with `value` at `path`, its parents made where they are missing. */
 const put = (
 	holder: unknown,
+	kind: Kind | undefined,
 	path: ReadonlyArray<string>,
 	value: unknown,
 ): unknown => {
 	const [key, ...rest] = path;
 	if (key === undefined) return value;
+	const inner = kind === undefined ? undefined : kindAt(kind, [key]);
 	if (key === '*') {
-		const list =
-			Array.isArray(holder) && holder.length > 0 ? holder : [undefined];
-		return list.map((item) => put(item, rest, value));
+		const held = itemsIn(holder);
+		const list = (
+			held !== undefined && held.length > 0 ? held : [undefined]
+		).map((item) => put(item, inner, rest, value));
+		return isSet(kind) ? new Set(distinct(list)) : list;
 	}
 	const object =
-		typeof holder === 'object' && holder !== null && !Array.isArray(holder)
+		typeof holder === 'object' &&
+		holder !== null &&
+		itemsIn(holder) === undefined
 			? (holder as Record<string, unknown>)
 			: {};
 	const { [key]: before, ...others } = object;
-	const after = put(before, rest, value);
+	const after = put(before, inner, rest, value);
 	return after === undefined ? others : { ...others, [key]: after };
 };
 
@@ -467,7 +497,7 @@ const pick = (holder: unknown, path: ReadonlyArray<string>): unknown =>
 	path.reduce<unknown>(
 		(value, key) =>
 			key === '*'
-				? (value as ReadonlyArray<unknown> | undefined)?.[0]
+				? itemsIn(value)?.[0]
 				: (value as Record<string, unknown> | null | undefined)?.[key],
 		holder,
 	);
@@ -489,6 +519,11 @@ const nodesAt = (
 		case 'Arrays':
 			return key === '*'
 				? ast.rest.flatMap((item) => nodesAt(item, rest))
+				: [];
+		case 'Declaration':
+			// `SetOf(item)`.
+			return key === '*'
+				? ast.typeParameters.flatMap((item) => nodesAt(item, rest))
 				: [];
 		case 'Objects':
 			return ast.propertySignatures.flatMap((property) =>
@@ -513,14 +548,17 @@ const passes = (ast: SchemaAST.AST, value: unknown): boolean => {
 		)(value);
 	if (!own || ast._tag !== 'Union' || value === undefined || value === null)
 		return own;
-	const members = ast.types.filter(
-		(type) => type._tag === (Array.isArray(value) ? 'Arrays' : 'Objects'),
-	);
+	const tag = Array.isArray(value)
+		? 'Arrays'
+		: value instanceof Set
+			? 'Declaration'
+			: 'Objects';
+	const members = ast.types.filter((type) => type._tag === tag);
 	return members.length === 0 || members.some((type) => passes(type, value));
 };
 
 const isContainer = (value: unknown): boolean =>
-	Array.isArray(value) ||
+	itemsIn(value) !== undefined ||
 	(typeof value === 'object' &&
 		value !== null &&
 		Object.getPrototypeOf(value) === Object.prototype);
@@ -537,7 +575,9 @@ const codecTakes = (
 	row: unknown,
 ): boolean => {
 	const value = pick(row, path);
-	if (value === undefined) return true;
+	// A field that is left out is asked nothing. An element is there, and its
+	// codec has to take that it is missing.
+	if (value === undefined && path[path.length - 1] !== '*') return true;
 	const nodes = nodesAt(select.ast, path);
 	const field =
 		nodes.length > 0 &&
@@ -662,11 +702,17 @@ const scratchSchema = (
 	type: string,
 	rule: string,
 	dates: ReadonlyArray<ReadonlyArray<string>>,
+	row: Kind,
 ): string => {
 	const parents = path.slice(0, -1).map((_, i) => {
 		const at = path.slice(0, i + 1);
-		const list = path[i + 1] === '*';
-		return `DEFINE FIELD ${at.map(quoted).join('.')} ON ${SCRATCH} TYPE option<${list ? 'array' : 'object'}>;`;
+		const kind =
+			path[i + 1] !== '*'
+				? 'object'
+				: isSet(kindAt(row, at))
+					? 'set'
+					: 'array';
+		return `DEFINE FIELD ${at.map(quoted).join('.')} ON ${SCRATCH} TYPE option<${kind}>;`;
 	});
 	// A list declares its element with it.
 	return [
@@ -810,7 +856,7 @@ const compareField = (input: {
 	readonly document: SchemaDocument;
 	readonly options: EmitterOptions;
 	readonly functions: ReadonlyMap<string, SurrealFunction>;
-	readonly table: Pick<Table, 'name' | 'idKey'> & {
+	readonly table: Pick<Table, 'name' | 'idKey' | 'idAssert'> & {
 		readonly fields: ReadonlyArray<
 			Pick<
 				Table['fields'][number],
@@ -830,9 +876,17 @@ const compareField = (input: {
 		const { database, document, options, functions, table, rules } = input;
 		const path = (rules[0] as PlannedRule).path;
 		const field = path.join('.');
-		const declared = table.fields.find(
-			(other) => other.path.join('\0') === path.join('\0'),
-		);
+		// The rule of an id is asked of the keys of the rows.
+		const ofId = field === 'id' && table.idAssert !== undefined;
+		const declared = ofId
+			? {
+					kind: table.idKey ?? { kind: 'any' as const },
+					optional: false,
+					assert: table.idAssert,
+				}
+			: table.fields.find(
+					(other) => other.path.join('\0') === path.join('\0'),
+				);
 		const kind = kindAt(input.row, path);
 		if (declared?.assert === undefined || kind === undefined)
 			return yield* Effect.fail(
@@ -888,8 +942,8 @@ const compareField = (input: {
 			const at = read.length === 1 ? kindAt(input.row, read) : undefined;
 			return (at?.kind === 'option' ? at.item : at)?.kind === 'date';
 		});
-		yield* database.load(scratchSchema(path, type, rule, dates));
-		const values = pools.of(kind, bigint(path));
+		yield* database.load(scratchSchema(path, type, rule, dates, input.row));
+		const values = ofId ? [undefined] : pools.of(kind, bigint(path));
 		const others = [...reads.values()]
 			.filter((read) => read[0] !== 'id')
 			.map((read) => {
@@ -906,14 +960,21 @@ const compareField = (input: {
 		const keys =
 			table.idKey === undefined
 				? undefined
-				: pools.of(table.idKey, bigint(['id']));
+				: // The pool of a key of several parts is a sample of them.
+					Array.from({ length: ofId ? 8 : 1 }, () =>
+						pools.of(table.idKey as Kind, bigint(['id'])),
+					).flat();
 		const same = (pool: ReadonlyArray<unknown>, value: unknown): boolean =>
 			pool.some((other) => typeof other === typeof value);
 
 		const count =
 			others.length === 0 && !readsId
 				? values.length
-				: Math.max(input.cases, values.length);
+				: Math.max(
+						input.cases,
+						values.length,
+						ofId ? (keys?.length ?? 0) : 0,
+					);
 		const rows = Array.from({ length: count }, (_, i) => {
 			const value = values[i % values.length];
 			let row: unknown = {};
@@ -921,11 +982,17 @@ const compareField = (input: {
 			for (const { path: read, pool } of others)
 				row = put(
 					row,
+					input.row,
 					read,
 					next(3) === 0 && same(pool, value) ? value : from(pool),
 				);
-			row = put(row, path, value);
-			const key = keys === undefined ? `case${i}` : from(keys);
+			if (!ofId) row = put(row, input.row, path, value);
+			const key =
+				keys === undefined
+					? `case${i}`
+					: ofId
+						? keys[i % keys.length]
+						: from(keys);
 			const near =
 				Array.isArray(key) && next(3) > 0
 					? key.map((part) =>

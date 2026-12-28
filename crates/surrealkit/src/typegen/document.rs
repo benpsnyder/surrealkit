@@ -318,6 +318,10 @@ pub struct Table {
 	/// the table's rows whose kind is that item. Absent when the id names no part.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub id_key_names: Option<Vec<String>>,
+	/// The `ASSERT` of `DEFINE FIELD id`, over the record id. The engine asks it when it
+	/// creates a record, and not again on an update.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id_assert: Option<ExprClause>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub comment: Option<String>,
 	pub fields: Vec<Field>,

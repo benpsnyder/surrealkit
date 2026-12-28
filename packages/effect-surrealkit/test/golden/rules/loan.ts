@@ -210,7 +210,7 @@ export const LoanContent = Schema.Struct({
 	title: LoanFields.title,
 	weight: LoanFields.weight,
 	year: LoanFields.year,
-}).check(SurrealSchema.Rule.row(["closing", "fee"], "$value <= $this.closing.limit", rules["closing.fee"], [["closing", "limit"]]), SurrealSchema.Rule.row(["day_to"], "$value = NONE OR $value >= $this.day_from", rules.day_to), SurrealSchema.Rule.row(["lender"], "record::id($value)[0] = $this.label", rules.lender), SurrealSchema.Rule.row(["lines", "*", "amount"], "$value <= $this.copies", rules["lines.*.amount"]), SurrealSchema.Rule.row(["number"], "$this.label = fn::label($this.year, $value)", rules.number), SurrealSchema.Rule.row(["state"], "($value = 'closed') = ($this.closing != NONE)", rules.state));
+}).check(SurrealSchema.Rule.row(["closing", "fee"], "$value <= $this.closing.limit", rules["closing.fee"]), SurrealSchema.Rule.row(["day_to"], "$value = NONE OR $value >= $this.day_from", rules.day_to), SurrealSchema.Rule.row(["lender"], "record::id($value)[0] = $this.label", rules.lender), SurrealSchema.Rule.row(["lines", "*", "amount"], "$value <= $this.copies", rules["lines.*.amount"]), SurrealSchema.Rule.row(["number"], "$this.label = fn::label($this.year, $value)", rules.number), SurrealSchema.Rule.row(["state"], "($value = 'closed') = ($this.closing != NONE)", rules.state));
 export type LoanContent = typeof LoanContent.Type;
 export type LoanContentEncoded = typeof LoanContent.Encoded;
 
