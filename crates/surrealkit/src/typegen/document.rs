@@ -43,6 +43,9 @@ pub struct SchemaDocument {
 	pub modules: Vec<ModuleDef>,
 	pub configs: Vec<Config>,
 	pub users: Vec<User>,
+	/// The named types (`DEFINE TYPE`, SurrealDB 4.0). Absent when there are none.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub types: Vec<TypeDef>,
 	/// Everything not structurally understood. Not part of the digest.
 	pub diagnostics: Vec<Diagnostic>,
 }
@@ -159,6 +162,21 @@ pub enum Kind {
 	Range,
 	Function,
 	Object,
+	/// `date` (SurrealDB 4.0): a day of the calendar, without a time.
+	Date,
+	/// The sized numbers of SurrealDB 4.0 (`i64` is `int`, and is rendered so).
+	I8,
+	I16,
+	I32,
+	U8,
+	U16,
+	U32,
+	U64,
+	F32,
+	/// A type of the database (`DEFINE TYPE`), one of [`SchemaDocument::types`].
+	Named {
+		name: String,
+	},
 	/// `record<a | b>`; empty = any table.
 	Record {
 		tables: Vec<String>,
@@ -396,6 +414,25 @@ pub struct ValueClause {
 #[serde(deny_unknown_fields)]
 pub struct ExprClause {
 	pub expr: String,
+}
+
+/// A named type (`DEFINE TYPE`, SurrealDB 4.0). A value of it is of its kind and passes each
+/// of its assertions, wherever the type stands: a field, an element, a part of an object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TypeDef {
+	pub name: String,
+	pub kind: Kind,
+	/// The kind admits NONE.
+	pub optional: bool,
+	/// The value of a field of this type that is left out.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default: Option<String>,
+	/// In the order they are defined; each must hold.
+	pub asserts: Vec<String>,
+	pub permissions: Permission,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub comment: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -162,6 +162,8 @@ team-size.ts    TeamSizeTable (a view: id and query only)
 functions.ts    fn_greet = { name, args: Schema.Tuple([...]), returns }
 manifest.ts     store, semanticDigest, emitter version, codec profile, peer versions, source
 _store.ts       store = { name, tables, views, edges, functions }, each by its SurrealDB name
+_types.ts       LineText, LineTextFromJson, … and types = { line_text: LineText, … }, for a schema with DEFINE TYPE
+_engine-only.ts EngineOnly: the rules only the engine can ask, each with the reason
 index.ts        re-exports everything
 ```
 
@@ -325,9 +327,9 @@ its top-level `AND`s, and each part goes to one of three places:
   engine supplies. It is on the selected row, on the visible row when
   permissions can hide none of the fields it reads, and on Create and Content
   when the write holds all it reads. A Merge holds a part of a row, so it has
-  none. `pick` and a `refine` that rebuilds the struct from its fields leave
-  row checks behind; `replaceField` keeps them, and a check whose field now
-  holds another kind refuses the row.
+  none. `refine` and `replaceField` keep the row checks, and a check whose
+  field now holds another kind refuses the row; `pick`, or a struct built
+  anew from `.fields`, leaves them behind.
 - *`EngineOnly`*, a generated list of `{ table, field, rule, reason, on }`,
   when only the engine can answer: the rule reads `$before`, `$auth`, other
   rows, the clock or chance, or calls a function the codec has no twin of.
@@ -360,6 +362,23 @@ error, so the list only gets shorter. `SCHEMALESS` tables are not stopped:
 
 `compareRules` of [`effect-surrealkit/testing`](#testing) asks the engine and
 the codecs the same values, at the limits of each rule.
+
+**Named types.** A `DEFINE TYPE` (SurrealDB 4.0) is one schema in
+`_types.ts`, `LineText` and `LineTextFromJson` for `line_text`, with its
+rules and, over a scalar with a rule, a brand of its own (`"store/line_text"`),
+so a plain string is not one. Every field, element, part and function argument
+of the type uses that schema, and `types` holds them by their SurrealDB name.
+`EngineOnly`, the report and `exceptions` name a type's rule or kind as
+`DEFINE TYPE line_text`. A type has no row to read. Write a `DEFAULT` and
+`option<…>` at the fields: in a type they are an error, for the reader of a
+field would not see them. A named type has the `int` and `datetime` profile
+of the store, so `fields` cannot set one at a field that uses a type. Give a
+type whose schema name another export has a name in `names`, under
+`type::line_text`.
+
+A rule reads a sized number as a number. It cannot take its text, which has
+the kind in it (`5u8`), nor count with two of them, which errors past their
+width. A date is compared with a date, written `<date> '2026-01-31'`.
 
 ### What changes for existing users' requirements
 
@@ -4090,7 +4109,7 @@ const test = Effect.gen(function* () {
 | `loadSchema(text)` | Runs more schema text in the `TestDatabase`. |
 | `recordUser({ access, variables? })` | Signs a new record user up through a `DEFINE ACCESS … TYPE RECORD` and returns `{ session, client }`, a client running as that session, closed with the scope: what a restricted session sees, row and field permissions included. |
 | `schemaDrift(store)` | The differences between what a store registry declares and what the `TestDatabase` defines, as a list (empty for a match): a declared table that is missing or of another kind, a relation whose `ENFORCED` flag or endpoint tables differ, a record id whose named parts differ from the descriptor's `idParts` (kind `id-parts`; SurrealDB 4.0 lists them as the `id` field's `components`), and a declared index that is missing, of another kind or over other fields. It reads `INFO FOR DB STRUCTURE` and `INFO FOR TABLE … STRUCTURE`, which SurrealDB 3.3 and 4.0 answer alike for everything but those parts. |
-| `compareRules({ document, options, store, rows?, cases? })` | Asks the engine and the generated codecs every rule of the store about the same values, which lie at the limits each rule is written with, and gives for each field how many the engine took and refused and every value the two do not agree about. `ruleProblems(compared)` lists what is wrong, a rule included that every value passed or none did: give `rows` for it. The `TestDatabase` holds the store's schema; a scratch table is used and removed. The embedded engine cannot run a rule with a closure, and that is listed too. |
+| `compareRules({ document, options, store, types?, rows?, cases? })` | Asks the engine and the generated codecs every rule of the store about the same values, which lie at the limits each rule is written with, and gives for each field how many the engine took and refused and every value the two do not agree about. `ruleProblems(compared)` lists what is wrong, a rule included that every value passed or none did: give `rows` for it. `types` is the generated one, needed when a named type has rules. The `TestDatabase` holds the store's schema; a scratch table is used and removed. The embedded engine cannot run a rule with a closure, and that is listed too. |
 | `expectIndex(statement, input, index)`, `expectNoIndex(…)` | Succeed when the engine's plan of a `SELECT` does (does not) read `index`; otherwise an `IndexExpectationError` naming the indexes it does read. `explain(statement, input)` returns the plan, its `indexes` and its `keyRanges`. |
 | `expectKeyRange(statement, input, table)` | Succeeds when the engine's plan of a `SELECT` reads `table` by a range of its record ids, which SurrealDB 4.0 does for a condition on the leading named parts of a record id; otherwise a `KeyRangeExpectationError` whose `sources` name what the plan reads rows from. `keyRangesOf(plan)` lists the key ranges of a plan. The plan names it reads are those of SurrealDB 4.0.1. |
 | `fake(script)`, `fakeLayer(script)` | A client without an engine. It answers each statement by name with a value, a scripted reply, or a function of its encoded bindings. `calls` records requests and lifecycle operations. |
@@ -4263,6 +4282,11 @@ const people = rows.map(Schema.decodeUnknownSync(Person));
 | `datetime` | `DateTime` (`datetime: "sdk"`, default) / `DateTimeEffect` | SDK `DateTime` / Effect `DateTime.Utc` |
 | `duration` | `Duration` | SDK `Duration` |
 | `uuid` | `Uuid` | SDK `Uuid` |
+| `date` (4.0) | `PlainDate` / `PlainDateFromJson` (`YYYY-MM-DD`, `infinity`, `-infinity`) | SDK `PlainDate`; the embedded engine sends the datetime of its midnight, which is read as the day |
+| `i8` `i16` `i32` `u8` `u16` `u32` (4.0) | `I8` … `U32` | `number` in the range of the kind |
+| `u64` (4.0) | `U64` / `U64FromJson` (a number, or text past the safe range) | `bigint`, under either integer profile |
+| `f32` (4.0) | `F32` / `F32FromJson` | `number` that a 32-bit float holds; round with `Math.fround` |
+| a named type (4.0) | its schema in `_types.ts` | see [Nothing is lost in silence](#nothing-is-lost-in-silence) |
 | `bytes` | `Bytes` | `Uint8Array` |
 | `record<t>` | `RecordIdFor("t", { key? })` | `RecordId<"t">` |
 | `record` | `RecordIdAny` | `RecordId` |

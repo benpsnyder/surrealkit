@@ -12,6 +12,10 @@
 //! 4. Name lists are sorted and deduplicated; literal-object fields are sorted by name.
 //! 5. Literal values are strings (booleans excepted) in their SurrealQL spelling without the
 //!    type suffix.
+//! 6. A plain name the shared parser does not know is `date`, a sized number, or a type of the
+//!    database (`DEFINE TYPE`) when the caller names it; else it stays unknown, with its problem.
+
+use std::collections::BTreeSet;
 
 use super::canonical::canonical_of;
 use super::document::{Kind, LiteralType, LiteralValue, ObjectLiteralField};
@@ -30,8 +34,20 @@ pub(super) struct ParsedKind {
 /// Parse `text` as a kind in a top-level position (field, literal-object field, function
 /// argument): a `none` variant becomes `optional`.
 pub(super) fn parse_top(text: &str) -> ParsedKind {
-	let (parsed, problems) = parse_type_checked(text);
-	let (kind, optional) = top(&parsed);
+	parse_top_with(text, &TypeNames::new())
+}
+
+/// The names of the types a database defines (`DEFINE TYPE`). They are case-sensitive.
+pub(super) type TypeNames = BTreeSet<String>;
+
+/// [`parse_top`], where a name may be one of `types`.
+pub(super) fn parse_top_with(text: &str, types: &TypeNames) -> ParsedKind {
+	let (parsed, mut problems) = parse_type_checked(text);
+	// A syntax error makes the whole text unknown, and its problem stays.
+	if !matches!(&parsed, FieldType::Unknown { source } if known_name(source, types).is_none()) {
+		problems.retain(|p| known_name(text[p.span.clone()].trim(), types).is_none());
+	}
+	let (kind, optional) = top(&parsed, types);
 	ParsedKind {
 		kind,
 		optional,
@@ -39,12 +55,32 @@ pub(super) fn parse_top(text: &str) -> ParsedKind {
 	}
 }
 
+/// A kind the shared parser has no name for: 4.0's `date` and sized numbers, and a named type.
+fn known_name(name: &str, types: &TypeNames) -> Option<Kind> {
+	Some(match name {
+		"date" => Kind::Date,
+		"i8" => Kind::I8,
+		"i16" => Kind::I16,
+		"i32" => Kind::I32,
+		"u8" => Kind::U8,
+		"u16" => Kind::U16,
+		"u32" => Kind::U32,
+		"u64" => Kind::U64,
+		"f32" => Kind::F32,
+		_ if types.contains(name) => Kind::Named {
+			name: name.to_string(),
+		},
+		_ => return None,
+	})
+}
+
 /// Parse `text` as the kind of a record id (`DEFINE FIELD id … TYPE`), in a top-level
 /// position. Its outermost tuple may name its parts (`[city: string, at: datetime]`): the
 /// kind is the plain tuple, and the names come beside it, in position order.
 pub(super) fn parse_id_top(text: &str) -> (ParsedKind, Option<Vec<String>>) {
 	let (parsed, names, problems) = parse_id_type_checked(text);
-	let (kind, optional) = top(&parsed);
+	// The engine takes neither a named type nor one of 4.0's new kinds in a record id.
+	let (kind, optional) = top(&parsed, &TypeNames::new());
 	(
 		ParsedKind {
 			kind,
@@ -59,12 +95,12 @@ pub(super) fn parse_id_top(text: &str) -> (ParsedKind, Option<Vec<String>>) {
 /// becomes `option`.
 pub(super) fn parse_nested(text: &str) -> (Kind, Vec<KindProblem>) {
 	let (parsed, problems) = parse_type_checked(text);
-	(nested(&parsed), problems)
+	(nested(&parsed, &TypeNames::new()), problems)
 }
 
 /// Lower a kind in a top-level position.
-fn top(ty: &FieldType) -> (Kind, bool) {
-	let (has_none, rest) = flatten(ty);
+fn top(ty: &FieldType, types: &TypeNames) -> (Kind, bool) {
+	let (has_none, rest) = flatten(ty, types);
 	match rest.len() {
 		0 if has_none => (Kind::None, true),
 		0 => (Kind::Any, false),
@@ -79,8 +115,8 @@ fn top(ty: &FieldType) -> (Kind, bool) {
 }
 
 /// Lower a kind in a nested position (tuple item, array or set item): NONE becomes `option`.
-fn nested(ty: &FieldType) -> Kind {
-	let (has_none, rest) = flatten(ty);
+fn nested(ty: &FieldType, types: &TypeNames) -> Kind {
+	let (has_none, rest) = flatten(ty, types);
 	let inner = match rest.len() {
 		0 if has_none => return Kind::None,
 		0 => Kind::Any,
@@ -100,10 +136,10 @@ fn nested(ty: &FieldType) -> Kind {
 
 /// The variants of `ty` once unions and options are flattened: whether NONE is among them,
 /// and the others, lowered, deduplicated and sorted by canonical JSON.
-fn flatten(ty: &FieldType) -> (bool, Vec<Kind>) {
+fn flatten(ty: &FieldType, types: &TypeNames) -> (bool, Vec<Kind>) {
 	let mut has_none = false;
 	let mut out: Vec<Kind> = Vec::new();
-	collect(ty, &mut has_none, &mut out);
+	collect(ty, types, &mut has_none, &mut out);
 	let mut keyed: Vec<(String, Kind)> =
 		out.into_iter().map(|k| (canonical_of(&k).unwrap_or_default(), k)).collect();
 	keyed.sort_by(|a, b| a.0.cmp(&b.0));
@@ -111,25 +147,25 @@ fn flatten(ty: &FieldType) -> (bool, Vec<Kind>) {
 	(has_none, keyed.into_iter().map(|(_, k)| k).collect())
 }
 
-fn collect(ty: &FieldType, has_none: &mut bool, out: &mut Vec<Kind>) {
+fn collect(ty: &FieldType, types: &TypeNames, has_none: &mut bool, out: &mut Vec<Kind>) {
 	match ty {
 		FieldType::Union {
 			variants,
 		} => {
 			for v in variants {
-				collect(v, has_none, out);
+				collect(v, types, has_none, out);
 			}
 		}
 		FieldType::Option {
 			inner,
 		} => {
 			*has_none = true;
-			collect(inner, has_none, out);
+			collect(inner, types, has_none, out);
 		}
 		FieldType::Primitive {
 			name: PrimitiveType::None,
 		} => *has_none = true,
-		other => out.push(lower(other)),
+		other => out.push(lower(other, types)),
 	}
 }
 
@@ -141,7 +177,7 @@ fn sorted(names: &[String]) -> Vec<String> {
 }
 
 /// Lower a kind that is not a union, option or `none`.
-fn lower(ty: &FieldType) -> Kind {
+fn lower(ty: &FieldType, types: &TypeNames) -> Kind {
 	match ty {
 		FieldType::Primitive {
 			name,
@@ -150,14 +186,14 @@ fn lower(ty: &FieldType) -> Kind {
 			inner,
 			max,
 		} => Kind::Array {
-			item: Box::new(nested(inner)),
+			item: Box::new(nested(inner, types)),
 			length: *max,
 		},
 		FieldType::Set {
 			inner,
 			max,
 		} => Kind::Set {
-			item: Box::new(nested(inner)),
+			item: Box::new(nested(inner, types)),
 			length: *max,
 		},
 		FieldType::Record {
@@ -187,7 +223,7 @@ fn lower(ty: &FieldType) -> Kind {
 		FieldType::Tuple {
 			items,
 		} => Kind::Tuple {
-			items: items.iter().map(nested).collect(),
+			items: items.iter().map(|item| nested(item, types)).collect(),
 		},
 		FieldType::Object {
 			fields,
@@ -195,7 +231,7 @@ fn lower(ty: &FieldType) -> Kind {
 			let mut fields: Vec<ObjectLiteralField> = fields
 				.iter()
 				.map(|f| {
-					let (kind, optional) = top(&f.r#type);
+					let (kind, optional) = top(&f.r#type, types);
 					ObjectLiteralField {
 						name: f.name.clone(),
 						kind,
@@ -210,16 +246,16 @@ fn lower(ty: &FieldType) -> Kind {
 		}
 		FieldType::Unknown {
 			source,
-		} => Kind::Unknown {
+		} => known_name(source, types).unwrap_or_else(|| Kind::Unknown {
 			source: source.clone(),
-		},
+		}),
 		// Handled by `collect`; lowering them on their own still has to mean something.
 		FieldType::Union {
 			..
 		}
 		| FieldType::Option {
 			..
-		} => nested(ty),
+		} => nested(ty, types),
 	}
 }
 
@@ -395,5 +431,31 @@ mod tests {
 			serde_json::to_value(&parsed.kind).unwrap(),
 			json!({"kind": "array", "item": {"kind": "unknown", "source": "frob"}})
 		);
+	}
+
+	#[test]
+	fn four_oh_kinds_and_named_types_are_kinds_of_their_own() {
+		let types = TypeNames::from(["line_text".to_string()]);
+		let parsed = parse_top_with("none | array<line_text | date> | u8", &types);
+		assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+		assert!(parsed.optional);
+		assert_eq!(
+			serde_json::to_value(&parsed.kind).unwrap(),
+			json!({"kind": "union", "variants": [
+				{"kind": "array", "item": {"kind": "union", "variants": [
+					{"kind": "date"}, {"kind": "named", "name": "line_text"},
+				]}},
+				{"kind": "u8"},
+			]})
+		);
+		for (text, name) in [("i8", "i8"), ("i32", "i32"), ("u64", "u64"), ("f32", "f32")] {
+			assert_eq!(kind(text), (json!({"kind": name}), false));
+		}
+		// Another name, another case and a syntax error stay unknown, with a problem.
+		for text in ["frob", "Line_text", "line_text line_text", "array<line_text", "date<int>"] {
+			let parsed = parse_top_with(text, &types);
+			assert_eq!(parsed.problems.len(), 1, "{text}");
+			assert!(matches!(parsed.kind, Kind::Unknown { .. }), "{text}: {:?}", parsed.kind);
+		}
 	}
 }

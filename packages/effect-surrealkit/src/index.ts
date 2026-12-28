@@ -89,6 +89,20 @@ export {
 	Uuid,
 } from './scalars.js';
 export {
+	F32,
+	F32FromJson,
+	I8,
+	I16,
+	I32,
+	PlainDate,
+	PlainDateFromJson,
+	U8,
+	U16,
+	U32,
+	U64,
+	U64FromJson,
+} from './sized.js';
+export {
 	type EdgeDescriptor,
 	type EdgeIn,
 	type EdgeOut,

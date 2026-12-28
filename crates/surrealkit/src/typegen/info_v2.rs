@@ -15,7 +15,7 @@
 
 use serde_json::Value;
 
-use super::build_v2::{RawField, RawFunction, RawIndex, RawSchema, RawTable};
+use super::build_v2::{RawField, RawFunction, RawIndex, RawSchema, RawTable, RawType};
 use super::define::{FieldDefine, adjacent_run, is_clause_word, parse_field};
 use super::diagnostics::{Diagnostic, Severity, codes};
 use super::document::{
@@ -41,6 +41,7 @@ const DB_CATEGORIES: &[&str] = &[
 	"params",
 	"sequences",
 	"tables",
+	"types",
 	"users",
 ];
 
@@ -105,6 +106,9 @@ pub(super) fn read(db_info: &Value, tables_info: &[(String, Value)]) -> RawSchem
 	}
 	for (_, define) in entries(db_info, "users") {
 		raw.users.push(user(&define));
+	}
+	for (_, define) in entries(db_info, "types") {
+		raw.types.push(named_type(&define));
 	}
 	for (_, define) in entries(db_info, "models") {
 		diagnostics.push(Diagnostic::new(
@@ -777,6 +781,20 @@ fn sequence(define: &str) -> Sequence {
 	}
 }
 
+/// `DEFINE TYPE name AS kind [ASSERT …]* [DEFAULT …] [COMMENT …] PERMISSIONS …`.
+fn named_type(define: &str) -> RawType {
+	let (from, name) = header(define);
+	let cs = clauses(define, from, &["AS", "ASSERT", "DEFAULT", "COMMENT", "PERMISSIONS"], &[]);
+	RawType {
+		name: bare(&name),
+		kind: clause(&cs, "AS").unwrap_or_default().to_string(),
+		default: clause(&cs, "DEFAULT").map(str::to_string),
+		asserts: cs.iter().filter(|c| c.keyword == "ASSERT").map(|c| c.body.to_string()).collect(),
+		permissions: clause(&cs, "PERMISSIONS").map_or(Permission::Bool(true), permission),
+		comment: clause(&cs, "COMMENT").map(comment),
+	}
+}
+
 fn bucket(define: &str) -> Bucket {
 	let (from, name) = header(define);
 	let cs = clauses(define, from, &["READONLY", "BACKEND", "PERMISSIONS", "COMMENT"], &[]);
@@ -919,6 +937,24 @@ fn user(define: &str) -> User {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_named_type_is_read_from_its_definition() {
+		// The text of `INFO FOR DB` on SurrealDB 4.0.2.
+		let define = "DEFINE TYPE two AS none | int ASSERT $value > 1 ASSERT $value < 9 DEFAULT 5 \
+		              COMMENT 'c' PERMISSIONS NONE";
+		assert_eq!(
+			named_type(define),
+			RawType {
+				name: "two".into(),
+				kind: "none | int".into(),
+				default: Some("5".into()),
+				asserts: vec!["$value > 1".into(), "$value < 9".into()],
+				permissions: Permission::Bool(false),
+				comment: Some("c".into()),
+			}
+		);
+	}
 
 	#[test]
 	fn permissions_expand_per_operation() {

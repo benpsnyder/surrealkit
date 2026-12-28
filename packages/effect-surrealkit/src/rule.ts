@@ -14,6 +14,7 @@ import {
 	RecordId,
 	DateTime as SdkDateTime,
 	Duration as SdkDuration,
+	PlainDate as SdkPlainDate,
 	Uuid,
 } from 'surrealdb';
 
@@ -210,6 +211,8 @@ const compare = (a: unknown, b: unknown): number => {
 	if (typeof a === 'boolean') return Number(a) - Number(b);
 	if (a instanceof SdkDuration) return a.compare(b as SdkDuration);
 	if (a instanceof SdkDateTime) return a.compare(b as SdkDateTime);
+	if (a instanceof SdkPlainDate && b instanceof SdkPlainDate)
+		return a.days - b.days;
 	if (a instanceof Uuid) return compareText(String(a), String(b));
 	if (Array.isArray(a)) return compareList(a, b as unknown[]);
 	if (a instanceof RecordId) {
@@ -397,5 +400,6 @@ export const isDay = (value: unknown): boolean => {
 /** Literals of the kinds JavaScript has none for. */
 export const decimal = (value: string): Decimal => new Decimal(value);
 export const duration = (value: string): SdkDuration => new SdkDuration(value);
+export const date = (value: string): SdkPlainDate => new SdkPlainDate(value);
 export const datetime = (value: string): SdkDateTime => new SdkDateTime(value);
 export const uuid = (value: string): Uuid => new Uuid(value);

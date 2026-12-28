@@ -94,7 +94,10 @@ export const EmitterOptions = Schema.Struct({
 	 * setting that lets all of them through.
 	 */
 	exceptions: Schema.optionalKey(Schema.Array(FieldException)),
-	/** PascalCase names for tables whose default names collide. */
+	/**
+	 * PascalCase names for tables whose default names collide, by table; a
+	 * named type is keyed `type::<name>`.
+	 */
 	names: Schema.optionalKey(
 		Schema.Record(
 			Schema.String,

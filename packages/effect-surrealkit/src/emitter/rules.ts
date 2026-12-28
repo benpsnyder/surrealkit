@@ -9,14 +9,19 @@
  */
 import { compare, IdRegistry, ModuleScope, profileFor } from './context.js';
 import {
+	expandKind,
 	type Field,
 	type Kind,
 	keyAlias,
 	keyParts,
 	kindText,
+	namedIn,
 	type Refinement,
 	type SchemaDocument,
+	type SurrealFunction,
 	type Table,
+	type TypeDef,
+	typesOf,
 } from './document.js';
 import { numberCheck, refinementApplies } from './kinds.js';
 import type { EmitterOptions } from './options.js';
@@ -84,6 +89,20 @@ export interface TablePlan {
 	readonly inexact: ReadonlyArray<InexactField>;
 }
 
+/** A named type (`DEFINE TYPE`): its rules hold wherever it stands. */
+export interface TypePlan {
+	/** Its kind without named types. */
+	readonly value: Kind;
+	/** The checks to print on its schema. */
+	readonly checks: ReadonlyArray<string>;
+	/** Its rules, at the table {@link TYPE_TABLE} and the path of its name. */
+	readonly rules: ReadonlyArray<PlannedRule>;
+	readonly inexact: ReadonlyArray<InexactField>;
+}
+
+/** What stands for the table of a type's rule in `EngineOnly` and a report. */
+export const TYPE_TABLE = 'DEFINE TYPE';
+
 export interface UsedException {
 	readonly field: string;
 	readonly what: string;
@@ -91,6 +110,8 @@ export interface UsedException {
 }
 
 export interface DocumentPlan {
+	/** Every named type, each after the types it uses. */
+	readonly types: ReadonlyMap<string, TypePlan>;
 	readonly tables: ReadonlyMap<string, TablePlan>;
 	readonly exceptions: ReadonlyArray<UsedException>;
 	/** What stops the generation. */
@@ -331,6 +352,17 @@ const namedCheck = (
 			profileFor(options, name).int === 'bigint',
 		);
 	}
+	// A sized number is a plain one, under either integer profile.
+	if (
+		/^[iu](8|16|32)$/.test(kind.kind) &&
+		isValue(ast.l) &&
+		/^[<>]=?$/.test(ast.op)
+	)
+		return numberCheck(
+			{ value: ast.r.v, inclusive: ast.op.endsWith('=') },
+			ast.op.startsWith('>') ? 'min' : 'max',
+			false,
+		);
 	const bound = Number(ast.r.v);
 	if (
 		ast.l.t !== 'call' ||
@@ -468,8 +500,9 @@ const planTable = (
 			});
 	}
 
-	const functions = new Map(document.functions.map((fn) => [fn.name, fn]));
-	const row = rowKind(table, printer);
+	const types = typesOf(document);
+	const functions = functionsOf(document);
+	const row = expandKind(rowKind(table, printer), types);
 	const coarseTime =
 		options.datetime === 'effect-datetime' ||
 		Object.entries(options.fields ?? {}).some(
@@ -573,7 +606,7 @@ const planTable = (
 			return;
 		}
 
-		const value = kindOf(node);
+		const value = expandKind(kindOf(node), types);
 		const scope: RuleScope = {
 			value,
 			row,
@@ -664,6 +697,152 @@ const planTable = (
 	return { rules, inexact, row };
 };
 
+/** The functions by name, their arguments without named types. */
+const functionsOf = (
+	document: SchemaDocument,
+): ReadonlyMap<string, SurrealFunction> => {
+	const types = typesOf(document);
+	return new Map(
+		document.functions.map((fn) => [
+			fn.name,
+			{
+				...fn,
+				args: fn.args.map((arg) => ({
+					...arg,
+					kind: expandKind(arg.kind, types),
+				})),
+			},
+		]),
+	);
+};
+
+/** The types in an order in which each follows those it uses. */
+const orderedTypes = (document: SchemaDocument): ReadonlyArray<TypeDef> => {
+	const types = typesOf(document);
+	const ordered = new Map<string, TypeDef>();
+	const visit = (name: string, open: ReadonlyArray<string>): void => {
+		const type = types.get(name);
+		// The engine refuses a type that holds itself.
+		if (type === undefined || ordered.has(name) || open.includes(name))
+			return;
+		for (const used of namedIn(type.kind)) visit(used, [...open, name]);
+		ordered.set(name, type);
+	};
+	for (const name of [...types.keys()].sort(compare)) visit(name, []);
+	return [...ordered.values()];
+};
+
+const planType = (
+	type: TypeDef,
+	document: SchemaDocument,
+	options: EmitterOptions,
+	excepted: Exceptions,
+	problems: Problem[],
+): TypePlan => {
+	const name = `${TYPE_TABLE} ${type.name}`;
+	const base = {
+		table: TYPE_TABLE,
+		path: [type.name],
+		writes: {},
+		visible: true,
+	} as const;
+	const stop = (
+		message: string,
+		exception: NonNullable<Problem['exception']>,
+	) => {
+		problems.push({
+			message: `${name}: ${message}. Or name it: { field: ${json(name)}, ${'type' in exception ? `type: ${json(exception.type)}` : `rule: ${json(exception.rule)}`}, reason: "…" }`,
+			exception,
+		});
+	};
+	// Both would hide in the type what a reader looks for at the field.
+	if (type.optional)
+		problems.push({
+			message: `${name}: the type admits NONE. Write it without \`option<…>\`, and \`option<${type.name}>\` at the fields`,
+		});
+	if (type.default !== undefined)
+		problems.push({
+			message: `${name}: the type has a DEFAULT. Write it at the fields`,
+		});
+	const loose = looseKind(type.kind, undefined);
+	const inexact: InexactField[] = [];
+	if (loose !== undefined) {
+		const text = kindText(type.kind);
+		inexact.push({
+			table: TYPE_TABLE,
+			path: [type.name],
+			type: text,
+			advice: loose[1],
+		});
+		if (excepted.type(name, text) === undefined)
+			stop(`\`${text}\` is not an exact type: ${loose[1]}`, {
+				field: name,
+				type: text,
+			});
+	}
+
+	const value = expandKind(type.kind, typesOf(document));
+	const scope: RuleScope = {
+		value,
+		row: {
+			kind: 'objectLiteral',
+			fields: [{ name: 'value', kind: value, optional: false }],
+		},
+		open: false,
+		path: ['value'],
+		functions: functionsOf(document),
+		keyOf: (other) => document.tables.find((t) => t.name === other)?.idKey,
+		coarseTime: options.datetime === 'effect-datetime',
+	};
+	const rules: PlannedRule[] = [];
+	const checks: string[] = [];
+	const outside = (text: string, error: unknown, ast?: Ast): void => {
+		if (!(error instanceof Outside)) throw error;
+		let { reason } = error;
+		if (error.nature === 'grammar') {
+			const known = excepted.rule(name, text);
+			if (known === undefined)
+				stop(`the rule \`${text}\` is outside the grammar: ${reason}`, {
+					field: name,
+					rule: text,
+				});
+			reason = excused(known, error);
+		}
+		rules.push({
+			...base,
+			text,
+			place: 'engine',
+			reason,
+			...(ast !== undefined && { ast }),
+		});
+	};
+	for (const expr of type.asserts) {
+		let ast: Ast;
+		try {
+			ast = parseRule(expr);
+		} catch (error) {
+			outside(expr, error);
+			continue;
+		}
+		for (const part of splitRule(ast)) {
+			const text = ruleText(part);
+			try {
+				const rule = compileRule(part, scope);
+				if (rule.readsRow)
+					throw new Outside('grammar', 'a type has no row to read');
+				checks.push(
+					namedCheck(part, value, options, `type::${type.name}`) ??
+						`SurrealSchema.Rule.field(${json(type.name)}, ${json(text)}, (value) => ${rule.code})`,
+				);
+				rules.push({ ...base, text, place: 'field', ast: part });
+			} catch (error) {
+				outside(text, error, part);
+			}
+		}
+	}
+	return { value, checks, rules, inexact };
+};
+
 /** Whether a session may be refused a field on the way to `path`, or in it. */
 const hidden = (
 	printer: TablePrinter,
@@ -726,6 +905,15 @@ export const planDocument = (
 ): DocumentPlan => {
 	const problems: Problem[] = [];
 	const exceptions = new Exceptions(options.exceptions ?? []);
+	const types = new Map(
+		orderedTypes(document).map(
+			(type) =>
+				[
+					type.name,
+					planType(type, document, options, exceptions, problems),
+				] as const,
+		),
+	);
 	const tables = new Map(
 		[...document.tables]
 			.sort((a, b) => compare(a.name, b.name))
@@ -747,5 +935,5 @@ export const planDocument = (
 		problems.push({
 			message: `${stale.field}: the exception for ${'type' in stale ? `the type ${json(stale.type)}` : `the rule ${json(stale.rule)}`} names nothing that needs one; remove it`,
 		});
-	return { tables, exceptions: exceptions.applied, problems };
+	return { types, tables, exceptions: exceptions.applied, problems };
 };

@@ -202,6 +202,13 @@ const printJsonKind = (
 			return ctx.profile.int === 'bigint'
 				? 'SurrealSchema.Int64FromJson'
 				: undefined;
+		case 'u64':
+		case 'f32':
+			return `SurrealSchema.${kind.kind.toUpperCase()}FromJson`;
+		case 'date':
+			return 'SurrealSchema.PlainDateFromJson';
+		case 'named':
+			return ctx.scope.useType(kind.name, true);
 		case 'decimal':
 			return 'SurrealSchema.DecimalFromJson';
 		case 'number':
@@ -316,6 +323,19 @@ export const printKind = (
 		case 'regex':
 		case 'function':
 			return unsupported(kind.kind, ctx);
+		case 'date':
+			return 'SurrealSchema.PlainDate';
+		case 'i8':
+		case 'i16':
+		case 'i32':
+		case 'u8':
+		case 'u16':
+		case 'u32':
+		case 'u64':
+		case 'f32':
+			return `SurrealSchema.${kind.kind.toUpperCase()}`;
+		case 'named':
+			return ctx.scope.useType(kind.name, false);
 		case 'object':
 			return (
 				hooks.object ??

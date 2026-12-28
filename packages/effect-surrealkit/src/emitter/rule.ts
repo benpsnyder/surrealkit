@@ -7,6 +7,7 @@
  * outside the grammar is never guessed at: {@link Outside} says whether only
  * the engine can judge it, or whether it can be written so that the codec can.
  */
+import { isDateText } from '../sized.js';
 import type { Kind, SurrealFunction } from './document.js';
 import { kindText } from './document.js';
 
@@ -1003,8 +1004,19 @@ const unionOf = (kinds: ReadonlyArray<Kind>): Kind => {
 		? (variants[0] as Kind)
 		: { kind: 'union', variants };
 };
+/** What a sized number counts as wherever its width does not matter. */
+const SIZED: Readonly<Record<string, string>> = {
+	i8: 'int',
+	i16: 'int',
+	i32: 'int',
+	u8: 'int',
+	u16: 'int',
+	u32: 'int',
+	u64: 'int',
+	f32: 'float',
+};
 const word = (kind: Kind): string =>
-	kind.kind === 'literal' ? kind.type : kind.kind;
+	kind.kind === 'literal' ? kind.type : (SIZED[kind.kind] ?? kind.kind);
 
 /** Whether a value of kind `from` is a `to` without being changed. */
 const fits = (from: Kind, to: Kind): boolean =>
@@ -1013,7 +1025,8 @@ const fits = (from: Kind, to: Kind): boolean =>
 			(target) =>
 				target.kind === 'any' ||
 				JSON.stringify(target) === JSON.stringify(variant) ||
-				(variant.kind === 'literal' && variant.type === target.kind) ||
+				((variant.kind === 'literal' || variant.kind in SIZED) &&
+					word(variant) === target.kind) ||
 				(variant.kind === 'array' &&
 					target.kind === 'array' &&
 					target.length === undefined &&
@@ -1262,8 +1275,10 @@ class Compiler {
 				case 'duration':
 				case 'uuid':
 				case 'literal':
+				case 'date':
 					return undefined;
 				default:
+					if (kind.kind in SIZED) return undefined;
 					return `it compares a value of the kind \`${kindText(kind)}\``;
 			}
 		};
@@ -1319,6 +1334,12 @@ class Compiler {
 			const kinds = new Set([l, r].flatMap(({ kind }) => leaves(kind)));
 			if (kinds.has('float') && kinds.has('decimal'))
 				return grammar('it compares a float with a decimal');
+			if (
+				!equality &&
+				kinds.has('date') &&
+				[...kinds].some((k) => !['date', 'none', 'null'].includes(k))
+			)
+				return grammar('it orders a date and a value of another kind');
 		}
 		return `SurrealSchema.Rule.${name}(${l.js}, ${r.js})`;
 	}
@@ -1456,6 +1477,16 @@ class Compiler {
 			case 'closure':
 				return grammar('a closure in this place');
 			case 'cast': {
+				if (
+					ast.to === 'date' &&
+					ast.of.t === 'lit' &&
+					ast.of.type === 'string' &&
+					isDateText(ast.of.v)
+				)
+					return {
+						js: `SurrealSchema.Rule.date(${JSON.stringify(ast.of.v)})`,
+						kind: { kind: 'date' },
+					};
 				if (ast.to !== 'string')
 					return grammar(`the cast \`<${ast.to}>\``);
 				const of = this.value(ast.of);
@@ -1508,7 +1539,9 @@ class Compiler {
 	/** Refuses a kind whose text the codec does not know. */
 	private textual(value: Value): void {
 		for (const kind of variantsOf(value.kind)) {
+			// The text of a sized number has its kind: `5u8`.
 			if (
+				kind.kind in SIZED ||
 				!['string', 'int', 'bool', 'uuid', 'none', 'null'].includes(
 					word(kind),
 				)
@@ -1589,6 +1622,14 @@ class Compiler {
 				if (!all('int'))
 					return grammar(
 						`\`${ast.op}\` of ${kindText(l.kind)} and ${kindText(r.kind)}: the codec counts with ints only`,
+					);
+				if (
+					[l, r].every(({ kind }) =>
+						variantsOf(kind).some((k) => k.kind in SIZED),
+					)
+				)
+					return grammar(
+						`\`${ast.op}\` of two sized numbers, which errors past their width; write \`<int>\` types, or compare the two`,
 					);
 				return {
 					js: `SurrealSchema.Rule.${ARITHMETIC[ast.op]}(${l.js}, ${r.js})`,

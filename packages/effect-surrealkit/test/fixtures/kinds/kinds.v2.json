@@ -1,0 +1,669 @@
+{
+  "version": 2,
+  "semanticDigest": "sha256:387f696c8d61bce92327285bbdd2c1ec2321be1a73e2d963c356c1020c2a905f",
+  "provenance": {
+    "generator": {
+      "name": "surrealkit",
+      "version": "1.0.0-rc.13"
+    },
+    "engine": {
+      "version": "4.0.2",
+      "build": "surrealdb-4.0.2",
+      "mode": "embedded"
+    },
+    "adapter": "structure-4.0",
+    "source": {
+      "kind": "compile",
+      "modules": [
+        "default"
+      ],
+      "files": [
+        {
+          "path": "schema/kinds.surql",
+          "sha256": "9708a9cb8f1e3b31c76c8522cb0fadc9b6a215e8f4a37b99f6b8ab728b64b761"
+        }
+      ]
+    },
+    "capabilities": {
+      "experimental": [],
+      "network": false
+    }
+  },
+  "tables": [
+    {
+      "name": "visit",
+      "type": {
+        "kind": "normal"
+      },
+      "schemafull": true,
+      "drop": false,
+      "permissions": {
+        "select": false,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "idKey": {
+        "kind": "tuple",
+        "items": [
+          {
+            "kind": "string"
+          },
+          {
+            "kind": "int"
+          }
+        ]
+      },
+      "idKeyNames": [
+        "place",
+        "number"
+      ],
+      "fields": [
+        {
+          "path": [
+            "byte"
+          ],
+          "kind": {
+            "kind": "u8"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != 7"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD byte ON visit TYPE u8 ASSERT $value != 7 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "count"
+          ],
+          "kind": {
+            "kind": "u32"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 1",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "int",
+                "min": {
+                  "value": "1",
+                  "inclusive": true
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD count ON visit TYPE u32 ASSERT $value >= 1 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "day"
+          ],
+          "kind": {
+            "kind": "date"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= <date> '2020-01-01'"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD day ON visit TYPE date ASSERT $value >= <date> '2020-01-01' PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "first"
+          ],
+          "kind": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "named",
+                "name": "hour"
+              },
+              {
+                "kind": "named",
+                "name": "mood"
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD first ON visit TYPE hour | mood PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "label"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "label"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD label ON visit TYPE label PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "note"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "line_text"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value != 'none'"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD note ON visit TYPE none | line_text ASSERT $value != 'none' PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "open"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "hours"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD open ON visit TYPE hours PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "port"
+          ],
+          "kind": {
+            "kind": "u16"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD port ON visit TYPE u16 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "ratio"
+          ],
+          "kind": {
+            "kind": "f32"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 0 AND $value <= 1",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "int",
+                "min": {
+                  "value": "0",
+                  "inclusive": true
+                },
+                "max": {
+                  "value": "1",
+                  "inclusive": true
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD ratio ON visit TYPE f32 ASSERT $value >= 0 AND $value <= 1 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "seal"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "seal"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD seal ON visit TYPE none | seal PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "small"
+          ],
+          "kind": {
+            "kind": "i16"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD small ON visit TYPE i16 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "tiny"
+          ],
+          "kind": {
+            "kind": "i8"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD tiny ON visit TYPE i8 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "title"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "line_text"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD title ON visit TYPE line_text PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "total"
+          ],
+          "kind": {
+            "kind": "u64"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD total ON visit TYPE u64 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "until"
+          ],
+          "kind": {
+            "kind": "date"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= day"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD until ON visit TYPE none | date ASSERT $value >= day PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "weights"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "named",
+              "name": "weight"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "math::sum($value.grams) <= 100"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD weights ON visit TYPE array<weight> ASSERT math::sum($value.grams) <= 100 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "weights",
+            "*"
+          ],
+          "kind": {
+            "kind": "named",
+            "name": "weight"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD weights.* ON visit TYPE weight PERMISSIONS FULL"
+        }
+      ],
+      "indexes": [],
+      "events": [],
+      "define": "DEFINE TABLE visit TYPE NORMAL SCHEMAFULL PERMISSIONS NONE"
+    }
+  ],
+  "functions": [
+    {
+      "name": "fn::next",
+      "args": [
+        {
+          "name": "hour",
+          "kind": {
+            "kind": "named",
+            "name": "hour"
+          },
+          "optional": false,
+          "omittable": false
+        },
+        {
+          "name": "day",
+          "kind": {
+            "kind": "date"
+          },
+          "optional": false,
+          "omittable": false
+        }
+      ],
+      "returns": {
+        "kind": "date"
+      },
+      "block": "{ RETURN $day }",
+      "permissions": true
+    }
+  ],
+  "params": [],
+  "accesses": [],
+  "analyzers": [],
+  "sequences": [],
+  "buckets": [],
+  "apis": [],
+  "modules": [],
+  "configs": [],
+  "users": [],
+  "types": [
+    {
+      "name": "hour",
+      "kind": {
+        "kind": "u8"
+      },
+      "optional": false,
+      "asserts": [
+        "$value < 24"
+      ],
+      "permissions": true
+    },
+    {
+      "name": "hours",
+      "kind": {
+        "kind": "array",
+        "item": {
+          "kind": "named",
+          "name": "hour"
+        }
+      },
+      "optional": false,
+      "asserts": [
+        "array::len(array::distinct($value)) = array::len($value)"
+      ],
+      "permissions": true
+    },
+    {
+      "name": "label",
+      "kind": {
+        "kind": "objectLiteral",
+        "fields": [
+          {
+            "name": "mood",
+            "kind": {
+              "kind": "named",
+              "name": "mood"
+            },
+            "optional": true
+          },
+          {
+            "name": "text",
+            "kind": {
+              "kind": "named",
+              "name": "line_text"
+            },
+            "optional": false
+          }
+        ]
+      },
+      "optional": false,
+      "asserts": [],
+      "permissions": true
+    },
+    {
+      "name": "line_text",
+      "kind": {
+        "kind": "string"
+      },
+      "optional": false,
+      "asserts": [
+        "string::len(string::trim($value)) > 0",
+        "string::len($value) <= 12"
+      ],
+      "permissions": true,
+      "comment": "one line"
+    },
+    {
+      "name": "mood",
+      "kind": {
+        "kind": "union",
+        "variants": [
+          {
+            "kind": "literal",
+            "type": "string",
+            "value": "calm"
+          },
+          {
+            "kind": "literal",
+            "type": "string",
+            "value": "loud"
+          }
+        ]
+      },
+      "optional": false,
+      "asserts": [],
+      "permissions": true
+    },
+    {
+      "name": "seal",
+      "kind": {
+        "kind": "string"
+      },
+      "optional": false,
+      "asserts": [
+        "string::len($value) = 64 AND $value = crypto::sha256($value)"
+      ],
+      "permissions": true
+    },
+    {
+      "name": "weight",
+      "kind": {
+        "kind": "objectLiteral",
+        "fields": [
+          {
+            "name": "grams",
+            "kind": {
+              "kind": "i32"
+            },
+            "optional": false
+          },
+          {
+            "name": "side",
+            "kind": {
+              "kind": "union",
+              "variants": [
+                {
+                  "kind": "literal",
+                  "type": "string",
+                  "value": "left"
+                },
+                {
+                  "kind": "literal",
+                  "type": "string",
+                  "value": "right"
+                }
+              ]
+            },
+            "optional": false
+          }
+        ]
+      },
+      "optional": false,
+      "asserts": [
+        "$value.grams > 0"
+      ],
+      "permissions": true
+    }
+  ],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "visit",
+      "field": [
+        "byte"
+      ],
+      "source": "$value != 7",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "visit",
+      "field": [
+        "day"
+      ],
+      "source": "$value >= <date> '2020-01-01'",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "visit",
+      "field": [
+        "note"
+      ],
+      "source": "$value != 'none'",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "visit",
+      "field": [
+        "until"
+      ],
+      "source": "$value >= day",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "visit",
+      "field": [
+        "weights"
+      ],
+      "source": "math::sum($value.grams) <= 100",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    }
+  ]
+}

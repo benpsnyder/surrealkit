@@ -207,6 +207,22 @@ export const rulesSchemaPath = join(
 	'rules.surql',
 );
 
+/** What SurrealDB 4.0 added to kinds: named types, dates, sized numbers, id parts. */
+export const kindsPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'kinds',
+	'kinds.v2.json',
+);
+export const kindsSchemaPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'kinds',
+	'database',
+	'schema',
+	'kinds.surql',
+);
+
 /** Golden variants: an input document, emitter options, and an output directory. */
 export const goldens = [
 	{
@@ -263,6 +279,12 @@ export const goldens = [
 		name: 'rules',
 		document: () => readJson(rulesPath),
 		options: { store: 'rules' },
+	},
+	{
+		// test/kinds.test.ts, kinds-engine.test.ts
+		name: 'kinds',
+		document: () => readJson(kindsPath),
+		options: { store: 'kinds' },
 	},
 ] as const;
 

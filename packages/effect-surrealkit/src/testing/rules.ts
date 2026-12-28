@@ -16,6 +16,7 @@ import {
 	DateTime,
 	Decimal,
 	Duration,
+	PlainDate,
 	RecordId,
 	Uuid,
 } from 'surrealdb';
@@ -29,6 +30,7 @@ import {
 	type SchemaDocument,
 	type SurrealFunction,
 	type Table,
+	typesOf,
 } from '../emitter/document.js';
 import {
 	decodeOptions,
@@ -36,8 +38,13 @@ import {
 	type OptionsError,
 } from '../emitter/options.js';
 import { limitsOf, type RuleLimits } from '../emitter/rule.js';
-import { type PlannedRule, planDocument } from '../emitter/rules.js';
+import {
+	type PlannedRule,
+	planDocument,
+	TYPE_TABLE,
+} from '../emitter/rules.js';
 import { type RuleNote, RuleNoteId } from '../rule.js';
+import { isDateText } from '../sized.js';
 import { TestDatabase } from './database.js';
 import { TestingError } from './errors.js';
 
@@ -75,6 +82,8 @@ export interface CompareRulesInput {
 			Record<string, { readonly select?: Schema.Top }>
 		>;
 	};
+	/** The generated `types`, when the schema has named types: their rules are compared too. */
+	readonly types?: Readonly<Record<string, Schema.Top>>;
 	/** Rows to ask about besides, by table: such as the rows of the project's tests. */
 	readonly rows?: Readonly<
 		Record<string, ReadonlyArray<Readonly<Record<string, unknown>>>>
@@ -272,6 +281,38 @@ const poolsOf = (
 					return bigint
 						? [...whole]
 						: [...whole].map(Number).filter(Number.isSafeInteger);
+				case 'i8':
+				case 'i16':
+				case 'i32':
+				case 'u8':
+				case 'u16':
+				case 'u32':
+				case 'u64': {
+					const bits = BigInt(kind.kind.slice(1));
+					const signed = kind.kind.startsWith('i');
+					const lowest = signed ? -(2n ** (bits - 1n)) : 0n;
+					const highest = signed
+						? 2n ** (bits - 1n) - 1n
+						: // A u64 past an int has no plain form on the wire.
+							2n ** (bits === 64n ? 63n : bits) - 1n;
+					const values = [
+						...new Set([lowest, ...whole, highest]),
+					].filter((n) => n >= lowest && n <= highest);
+					return bits === 64n ? values : values.map(Number);
+				}
+				case 'f32':
+					return [...new Set([...floats].map(Math.fround))];
+				case 'date':
+					return [
+						...texts.filter(isDateText).flatMap((text) => {
+							const { days } = new PlainDate(text);
+							return [days - 1, days, days + 1].map(
+								(day) => new PlainDate(day),
+							);
+						}),
+						new PlainDate('infinity'),
+						new PlainDate('-infinity'),
+					];
 				case 'float':
 					return [...floats];
 				case 'decimal':
@@ -620,6 +661,7 @@ const scratchSchema = (
 	path: ReadonlyArray<string>,
 	type: string,
 	rule: string,
+	dates: ReadonlyArray<ReadonlyArray<string>>,
 ): string => {
 	const parents = path.slice(0, -1).map((_, i) => {
 		const at = path.slice(0, i + 1);
@@ -630,6 +672,12 @@ const scratchSchema = (
 	return [
 		`REMOVE TABLE IF EXISTS ${SCRATCH};`,
 		`DEFINE TABLE ${SCRATCH} SCHEMALESS;`,
+		// The embedded engine is sent a date as a datetime, and a typed field
+		// makes it the date it is in the schema.
+		...dates.map(
+			(read) =>
+				`DEFINE FIELD ${read.map(quoted).join('.')} ON ${SCRATCH} TYPE option<date>;`,
+		),
 		...parents.map((text) =>
 			text.replace('DEFINE FIELD', 'DEFINE FIELD OVERWRITE'),
 		),
@@ -678,6 +726,53 @@ export const compareRules = (
 			document.functions.map((fn) => [fn.name, fn]),
 		);
 		const compared: RuleComparison[] = [];
+		const limits = [...plan.types.values()].flatMap(({ rules }) =>
+			rules.flatMap(({ ast }) =>
+				ast === undefined ? [] : [limitsOf(ast, functions)],
+			),
+		);
+		for (const [name, { rules, value }] of plan.types) {
+			const schema = input.types?.[name];
+			const type = typesOf(document).get(name);
+			if (
+				type === undefined ||
+				rules.every((rule) => rule.place === 'engine')
+			)
+				continue;
+			if (schema === undefined)
+				return yield* Effect.fail(
+					new TestingError({
+						message: `the type \`${name}\` has rules: give compareRules the generated \`types\``,
+					}),
+				);
+			// Its rules as those of a field, for a value a type refuses is not
+			// told from one of another kind.
+			const field = {
+				path: ['value'],
+				kind: type.kind,
+				optional: false,
+				assert: {
+					expr: type.asserts.map((expr) => `(${expr})`).join(' AND '),
+				},
+			};
+			const answer = yield* compareField({
+				database,
+				document,
+				options,
+				functions,
+				table: { name: TYPE_TABLE, fields: [field] },
+				row: {
+					kind: 'objectLiteral',
+					fields: [{ name: 'value', kind: value, optional: false }],
+				},
+				select: Schema.Struct({ value: schema }),
+				rules: rules.map((rule) => ({ ...rule, path: ['value'] })),
+				limits,
+				given: [],
+				cases: input.cases ?? 150,
+			});
+			compared.push({ ...answer, field: name });
+		}
 		for (const table of document.tables) {
 			const select = input.store.tables[table.name]?.select;
 			const planned = plan.tables.get(table.name);
@@ -699,6 +794,7 @@ export const compareRules = (
 						row: planned.row,
 						select,
 						rules,
+						limits,
 						given: input.rows?.[table.name] ?? [],
 						cases: input.cases ?? 150,
 					}),
@@ -714,10 +810,19 @@ const compareField = (input: {
 	readonly document: SchemaDocument;
 	readonly options: EmitterOptions;
 	readonly functions: ReadonlyMap<string, SurrealFunction>;
-	readonly table: Table;
+	readonly table: Pick<Table, 'name' | 'idKey'> & {
+		readonly fields: ReadonlyArray<
+			Pick<
+				Table['fields'][number],
+				'path' | 'kind' | 'optional' | 'assert'
+			>
+		>;
+	};
 	readonly row: Kind;
 	readonly select: Schema.Top;
 	readonly rules: ReadonlyArray<PlannedRule>;
+	/** Those of the named types, for values their rules take. */
+	readonly limits: ReadonlyArray<RuleLimits>;
 	readonly given: ReadonlyArray<Readonly<Record<string, unknown>>>;
 	readonly cases: number;
 }): Effect.Effect<RuleComparison, TestingError> =>
@@ -745,11 +850,13 @@ const compareField = (input: {
 			const text = typeOf(declared.kind ?? { kind: 'object' });
 			return declared.optional ? `option<${text}>` : text;
 		})();
-		yield* database.load(scratchSchema(path, type, rule));
 
-		const limits = rules.flatMap(({ ast }) =>
-			ast === undefined ? [] : [limitsOf(ast, functions)],
-		);
+		const limits = [
+			...input.limits,
+			...rules.flatMap(({ ast }) =>
+				ast === undefined ? [] : [limitsOf(ast, functions)],
+			),
+		];
 		const next = sequence();
 		const keyOf = (name: string) =>
 			document.tables.find((other) => other.name === name)?.idKey;
@@ -777,6 +884,11 @@ const compareField = (input: {
 				})
 				.map((read) => [read.path.join('\0'), read.path]),
 		);
+		const dates = [...reads.values()].filter((read) => {
+			const at = read.length === 1 ? kindAt(input.row, read) : undefined;
+			return (at?.kind === 'option' ? at.item : at)?.kind === 'date';
+		});
+		yield* database.load(scratchSchema(path, type, rule, dates));
 		const values = pools.of(kind, bigint(path));
 		const others = [...reads.values()]
 			.filter((read) => read[0] !== 'id')

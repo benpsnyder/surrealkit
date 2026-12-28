@@ -24,9 +24,12 @@ import {
 	keyAlias,
 	keyParts,
 	keyPartsProblem,
+	namedIn,
 	type SchemaDocument,
 	type SurrealFunction,
 	type Table,
+	type TypeDef,
+	typesOf,
 } from './document.js';
 import { printKind, unarySchema } from './kinds.js';
 import { functionIdentifier, propertyKey } from './names.js';
@@ -83,6 +86,7 @@ const imports = (
 	ids: ReadonlySet<string>,
 	fromIds: boolean,
 	ext: string,
+	types: ReadonlySet<string> = new Set(),
 ): string => {
 	const lines: string[] = [];
 	if (/\bSchema\./.test(body)) lines.push('import { Schema } from "effect";');
@@ -100,6 +104,10 @@ const imports = (
 			`import { ${[...ids].sort(compare).join(', ')} } from "./ids${ext}";`,
 		);
 	}
+	if (types.size > 0)
+		lines.push(
+			`import { ${[...types].sort(compare).join(', ')} } from "./_types${ext}";`,
+		);
 	return lines.join('\n');
 };
 
@@ -137,6 +145,7 @@ const checkNames = (
 ): ReadonlyMap<string, string> => {
 	const files = new Map<string, string>();
 	const exports = new Map<string, string>([
+		['types', 'the named types by their SurrealDB name'],
 		['EngineOnly', 'the list of rules only the engine asks'],
 	]);
 	const claim = (
@@ -178,6 +187,11 @@ const checkNames = (
 		]) {
 			claim(exports, `${pascal}${suffix}`, owner, 'export');
 		}
+	}
+	for (const { name } of document.types ?? []) {
+		const owner = `type \`${name}\``;
+		for (const suffix of ['', 'FromJson'])
+			claim(exports, `${registry.type(name)}${suffix}`, owner, 'export');
 	}
 	for (const fn of document.functions) {
 		claim(
@@ -234,6 +248,32 @@ const checkFieldOptions = (
 			parts.set(`${table.name}.${part.name}`, table.name);
 		}
 	}
+	// A named type has one schema, with the profile of the store.
+	const typed = [
+		...document.tables.flatMap(({ name, fields }) =>
+			fields.map(({ path, kind }) => ({
+				key: `${name}.${path.join('.')}`,
+				kinds: kind === undefined ? [] : [kind],
+			})),
+		),
+		...document.functions.map(({ name, args, returns }) => ({
+			key: name,
+			kinds: [
+				...args.map(({ kind }) => kind),
+				...(returns === undefined ? [] : [returns]),
+			],
+		})),
+	].filter(({ key, kinds }) => {
+		const set = options.fields?.[key];
+		return (
+			(set?.int !== undefined || set?.datetime !== undefined) &&
+			kinds.flatMap(namedIn).length > 0
+		);
+	});
+	if (typed.length > 0)
+		fail(
+			`the emitter options (fields) set the \`int\` or \`datetime\` profile of a field of a named type, whose schema has the profile of the store: ${typed.map(({ key }) => key).join(', ')}`,
+		);
 	const derived = keys.filter((key) => parts.has(key)).sort(compare);
 	if (derived.length > 0) {
 		fail(
@@ -631,16 +671,95 @@ const printStore = (
 	);
 };
 
+/** The kinds a type gives a brand, so that a value that was not checked is not one. */
+const BRANDED: ReadonlySet<string> = new Set([
+	'string',
+	'int',
+	'float',
+	'decimal',
+	'number',
+	'bool',
+	'duration',
+	'datetime',
+	'uuid',
+	'date',
+	'i8',
+	'i16',
+	'i32',
+	'u8',
+	'u16',
+	'u32',
+	'u64',
+	'f32',
+]);
+
+/**
+ * `_types.ts`: every named type (`DEFINE TYPE`) as a schema with its rules,
+ * each after the types it uses. The name of the file cannot be a table's.
+ */
+const printTypes = (
+	document: SchemaDocument,
+	plan: DocumentPlan,
+	registry: IdRegistry,
+	warnings: string[],
+	options: EmitterOptions,
+	ext: string,
+): string => {
+	const scope = new ModuleScope(registry, warnings);
+	const types = typesOf(document);
+	const blocks = [...plan.types].flatMap(([type, { checks }]) => {
+		const { kind, comment } = types.get(type) as TypeDef;
+		const name = registry.type(type);
+		const print = (world: 'native' | 'json'): string => {
+			const base = printKind(kind, {
+				scope,
+				profile: profileFor(options, `type::${type}`),
+				location: `type ${type}`,
+				world,
+			});
+			if (checks.length === 0) return base;
+			const checked = `${base}.check(${checks.join(', ')})`;
+			return BRANDED.has(kind.kind)
+				? `${checked}.pipe(Schema.brand(${json(`${options.store}/${type}`)}))`
+				: checked;
+		};
+		const note =
+			comment === undefined ? '' : `: ${comment.replace(/\*\//g, '* /')}`;
+		return [
+			[
+				`/** \`${type}\`${note}. */`,
+				`export const ${name} = ${print('native')};`,
+				`export type ${name} = typeof ${name}.Type;`,
+				`/** \`${type}\` as SurrealDB's JSON has it. */`,
+				`export const ${name}FromJson = ${print('json')};`,
+			].join('\n'),
+		];
+	});
+	blocks.push(
+		[
+			'/** Every named type, by its SurrealDB name. */',
+			'export const types = {',
+			...[...plan.types.keys()].map(
+				(type) => `\t${propertyKey(type)}: ${registry.type(type)},`,
+			),
+			'} as const;',
+		].join('\n'),
+	);
+	const body = blocks.join('\n\n');
+	return assemble(imports(body, scope.ids, true, ext), body);
+};
+
 /** `_engine-only.ts`: every rule no codec asks, or no write codec asks. */
 const printEngineOnly = (plan: DocumentPlan): string => {
-	const entries = [...plan.tables.values()].flatMap(({ rules }) =>
-		rules.flatMap((rule) =>
-			rule.reason === undefined
-				? []
-				: [
-						`\t{ table: ${json(rule.table)}, field: ${json(rule.path.join('.'))}, rule: ${json(rule.text)}, reason: ${json(rule.reason)}, on: ${json(rule.place === 'engine' ? 'every write' : 'create')} },`,
-					],
-		),
+	const entries = [...plan.types.values(), ...plan.tables.values()].flatMap(
+		({ rules }) =>
+			rules.flatMap((rule) =>
+				rule.reason === undefined
+					? []
+					: [
+							`\t{ table: ${json(rule.table)}, field: ${json(rule.path.join('.'))}, rule: ${json(rule.text)}, reason: ${json(rule.reason)}, on: ${json(rule.place === 'engine' ? 'every write' : 'create')} },`,
+						],
+			),
 	);
 	return assemble(
 		'import type { EngineOnlyRule } from "effect-surrealkit";',
@@ -733,11 +852,24 @@ export const emit = (
 		files.push({
 			path: `${registry.file(table.name)}.ts`,
 			content: assemble(
-				imports(body, scope.ids, true, ext),
+				imports(body, scope.ids, true, ext, scope.types),
 				`${reexport}\n\n${body}`,
 			),
 		});
 	}
+
+	if (plan.types.size > 0)
+		files.push({
+			path: '_types.ts',
+			content: printTypes(
+				document,
+				plan,
+				registry,
+				warnings,
+				options,
+				ext,
+			),
+		});
 
 	const functionScope = new ModuleScope(registry, warnings);
 	const functions = [...document.functions].sort((a, b) =>
@@ -752,7 +884,13 @@ export const emit = (
 	files.push({
 		path: 'functions.ts',
 		content: assemble(
-			imports(functionBody, functionScope.ids, true, ext),
+			imports(
+				functionBody,
+				functionScope.ids,
+				true,
+				ext,
+				functionScope.types,
+			),
 			functionBody,
 		),
 	});
@@ -829,6 +967,7 @@ export const emit = (
 			(table) => `export * from "./${registry.file(table.name)}${ext}";`,
 		),
 		`export * from "./functions${ext}";`,
+		...(plan.types.size > 0 ? [`export * from "./_types${ext}";`] : []),
 		`export { EngineOnly } from "./_engine-only${ext}";`,
 		`export { manifest } from "./manifest${ext}";`,
 		`export { store } from "./_store${ext}";`,

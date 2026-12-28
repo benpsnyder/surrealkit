@@ -150,6 +150,8 @@ returns (`"none | array<record<team>>"`) into this tree.
 | SurrealQL | v2 kind |
 | --- | --- |
 | `any`, `null`, `bool`, `int`, `float`, `decimal`, `number`, `string`, `datetime`, `duration`, `uuid`, `bytes`, `regex`, `range`, `function`, `object` | `{ "kind": "<name>" }` |
+| `date`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`, `f32` (4.0) | `{ "kind": "<name>" }` — `i64` is `int`, and the engine renders it so |
+| a named type (`DEFINE TYPE`, 4.0) | `{ "kind": "named", "name": "<name>" }` — one of the document's `types` (section 11) |
 | `none` (alone) | `{ "kind": "none" }` |
 | `record`, `record<a \| b>` | `{ "kind": "record", "tables": ["a", "b"] }` — empty = any table |
 | `table`, `table<a \| b>` | `{ "kind": "table", "tables": [...] }` |
@@ -504,11 +506,18 @@ are descriptive metadata, not typed application contracts.
 ML feature). Any entry in a category the contract does not model produces warning
 `definition-unsupported` with the raw `DEFINE` text as `source`.
 
+**Named types** (`DEFINE TYPE`, SurrealDB 4.0) are `types`, each `{ name, kind, optional,
+default?, asserts: ["<expression>", …], permissions, comment? }`. A document without any
+has no `types`, so it is the document it was before they existed, digest included. A kind
+that uses one is `{ "kind": "named", "name": … }` and is never written out in place: the
+engine asks the assertions of a type wherever the type stands, a list's elements and an
+object's parts included, and its name is worth keeping. A name is case-sensitive.
+
 ## 12. Ordering
 
 | Collection | Order |
 | --- | --- |
-| tables, functions, params, accesses, analyzers, sequences, buckets, modules, users, indexes, events | `name`, byte order |
+| tables, functions, params, accesses, analyzers, sequences, buckets, modules, users, types, indexes, events | `name`, byte order |
 | apis | `path`; configs: `type` |
 | fields | `path`, compared segment by segment in byte order, a prefix before its extensions |
 | relation `in`/`out`, `record.tables`, `table.tables`, `file.buckets`, `geometry.types`, api `methods`, user `roles`, `provenance.source.modules`, `capabilities.experimental` | sorted, deduplicated |
@@ -573,6 +582,9 @@ The example document's digest
 (`sha256:9bb3a0a15eb772d737b5dd170653655b97e4833995b53d272207288b37ee0f37`) is computed
 by two independent implementations, SurrealKit's (Rust) and `effect-surrealkit`'s
 (TypeScript), which agree; both test suites pin it.
+
+`types` (section 11) and the kinds of SurrealDB 4.0 (section 4) are the third, on the same
+terms: absent where they are not used, and in the digest where they are.
 
 ## 14. Diagnostics
 
@@ -642,7 +654,7 @@ What 4.0.0 changes, relative to 3.3.0 (`structure-4.0`):
 | Area | 4.0.0 | Adapter rule |
 | --- | --- | --- |
 | Modules | `DEFINE MODULE` defines an extension, listed as `extensions` (`name` without `ext::`) in place of `modules`, with `digest` and `capabilities` besides `unsigned`. The embedded engine requires `DIGEST` when it cannot read the archive | Same `modules` entry, named `mod::<name>`; `digest` and `capabilities` are not carried and each gives a `definition-unsupported` warning |
-| `DEFINE TYPE` | listed as `types` | not carried; `definition-unsupported` warning per type |
+| `DEFINE TYPE` | listed as `types`: `name`, `kind`, `default`, `asserts` (`[{ check }]`), `permissions`, `comment`, and `labels`, the strings of a union of strings | `types` (section 11); `labels` is not copied, for the kind has them |
 | `compatibility` | the database's compatibility level | never copied |
 | Bucket `presign_nonce` | random for every definition | never copied |
 | Table `migrations` | `generation` counter, `guaranteed` and `migrations` lists | never copied |

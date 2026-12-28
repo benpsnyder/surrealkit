@@ -40,6 +40,8 @@ export interface RuleCounts {
 export interface StoreReport {
 	readonly store: string;
 	readonly tables: number;
+	/** Named types (`DEFINE TYPE`). Their kinds and rules are counted below. */
+	readonly types: number;
 	/** SCHEMALESS tables: they take fields that no type describes. */
 	readonly open: ReadonlyArray<string>;
 	readonly fields: number;
@@ -63,7 +65,7 @@ export const report = (
 		const settings: EmitterOptions = yield* decodeOptions(options);
 		const plan = planDocument(decoded, settings);
 		const tables = decoded.tables.filter((t) => t.view === undefined);
-		const plans = [...plan.tables.values()];
+		const plans = [...plan.types.values(), ...plan.tables.values()];
 		const rules = plans.flatMap((table) => table.rules);
 		const inexact = plans.flatMap((table) => table.inexact);
 		const fields = tables.reduce(
@@ -71,7 +73,7 @@ export const report = (
 				total +
 				table.fields.length +
 				(table.idKey === undefined ? 0 : 1),
-			0,
+			plan.types.size,
 		);
 
 		const asserts = new Map<string, PlannedRule[]>();
@@ -87,6 +89,7 @@ export const report = (
 		return {
 			store: settings.store,
 			tables: tables.length,
+			types: plan.types.size,
 			open: tables.filter((t) => !t.schemafull).map((t) => t.name),
 			fields,
 			exact: fields - inexact.length,
@@ -128,7 +131,8 @@ export const formatReport = (store: StoreReport): string => {
 	return `${[
 		`store ${store.store}`,
 		`  tables       ${store.tables}`,
-		`  fields       ${store.fields}, ${store.exact} with an exact type`,
+		...(store.types > 0 ? [`  named types  ${store.types}`] : []),
+		`  fields       ${store.fields}${store.types > 0 ? ' with the types' : ''}, ${store.exact} with an exact type`,
 		`  rules        ${rules.asserts}: ${rules.whole} in the codec, ${rules.partly} partly, ${rules.engineOnly} engine-only`,
 		`  their parts  ${rules.field} asked of a field, ${rules.row} of a row (${rules.notOnCreate} not at CREATE), ${rules.engine} engine-only`,
 		`  exceptions   ${store.exceptions.length}`,
