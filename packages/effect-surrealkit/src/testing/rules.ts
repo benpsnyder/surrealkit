@@ -43,8 +43,8 @@ import {
 	planDocument,
 	TYPE_TABLE,
 } from '../emitter/rules.js';
+import { isDateText } from '../internal/date-text.js';
 import { type RuleNote, RuleNoteId } from '../rule.js';
-import { isDateText } from '../sized.js';
 import { TestDatabase } from './database.js';
 import { TestingError } from './errors.js';
 

@@ -7,7 +7,7 @@
  * outside the grammar is never guessed at: {@link Outside} says whether only
  * the engine can judge it, or whether it can be written so that the codec can.
  */
-import { isDateText } from '../sized.js';
+import { isDateText } from '../internal/date-text.js';
 import type { Kind, SurrealFunction } from './document.js';
 import { kindText } from './document.js';
 

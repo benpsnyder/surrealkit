@@ -17,6 +17,7 @@ import {
 } from 'surrealdb';
 
 import { runtimeCode } from './internal/code.js';
+import { isDateText } from './internal/date-text.js';
 import {
 	constrained,
 	invalid,
@@ -238,19 +239,6 @@ export const PlainDate = leaf<SdkPlainDate, SdkPlainDate | SdkDateTime>({
 			},
 		),
 });
-
-const DATE_TEXT =
-	/^(?:[+-][0-9]{5,}|-?[0-9]{4})-[0-9]{2}-[0-9]{2}$|^-?infinity$/;
-
-/** Whether a text is a day as the engine prints it, and one the calendar has. */
-export const isDateText = (text: string): boolean => {
-	if (!DATE_TEXT.test(text)) return false;
-	try {
-		return new SdkPlainDate(text).toString() === text;
-	} catch {
-		return false;
-	}
-};
 
 /** `date` as its text, `YYYY-MM-DD`. */
 export const PlainDateFromJson = wrap(

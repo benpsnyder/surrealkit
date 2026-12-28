@@ -9,6 +9,7 @@ import { DateTime, F32, I8, PlainDate, U8, U64 } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 
 import { formatReport, generate, report } from '../src/emitter/index.js';
+import { isDateText } from '../src/internal/date-text.js';
 import { kindsPath, readJson } from './documents.js';
 import { EngineOnly, LineText, types } from './golden/kinds/index.js';
 
@@ -99,6 +100,22 @@ describe('date', () => {
 		const date = decode(SurrealSchema.PlainDateFromJson, text);
 		expect(date).toBeInstanceOf(PlainDate);
 		expect(encode(SurrealSchema.PlainDateFromJson, date)).toBe(text);
+	});
+	it('knows a day as the SDK does', () => {
+		const sdk = (text: string) => {
+			try {
+				return new PlainDate(text).toString() === text;
+			} catch {
+				return false;
+			}
+		};
+		const years = ['0000', '-0000', '-0001', '-0004', '+2024', '1900'];
+		years.push('2000', '2023', '2024', '12024', '+12024', '-12024');
+		years.push('+02024', '+262141', '-262141', '+999999', '024');
+		const rest = ['02-28', '02-29', '02-30', '04-31', '12-31', '13-01'];
+		rest.push('00-10', '01-00', '1-01', '01-32');
+		for (const text of years.flatMap((y) => rest.map((r) => `${y}-${r}`)))
+			expect(isDateText(text), text).toBe(sdk(text));
 	});
 	it.each([
 		'2023-02-29',
