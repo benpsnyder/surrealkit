@@ -7,8 +7,9 @@ import { Effect, Schema } from 'effect';
 import * as SurrealSchema from 'effect-surrealkit';
 import { RecordId } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
-
+import type { SurrealFunction } from '../src/emitter/document.js';
 import { formatReport, generate, report } from '../src/emitter/index.js';
+import { limitsOf, parseRule } from '../src/emitter/rule.js';
 import { readJson, rulesPath } from './documents.js';
 import {
 	EngineOnly,
@@ -291,6 +292,21 @@ describe('generated rules over several fields', () => {
 		expect(changed.select.ast.checks?.length).toBe(
 			LoanTable.select.ast.checks?.length,
 		);
+	});
+});
+
+describe('limits of a rule', () => {
+	it('pass over a function whose body only the engine can run', () => {
+		// The kit asks for them also where one part of a rule is the engine's.
+		const { functions } = readJson(rulesPath) as {
+			functions: SurrealFunction[];
+		};
+		expect(
+			limitsOf(
+				parseRule('string::len($value) <= 7 AND fn::known($value)'),
+				new Map(functions.map((fn) => [fn.name, fn])),
+			).literals,
+		).toEqual([{ type: 'int', value: '7' }]);
 	});
 });
 

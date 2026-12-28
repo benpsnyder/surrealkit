@@ -1993,6 +1993,16 @@ export interface RuleLimits {
 	readonly patterns: ReadonlyArray<string>;
 }
 
+/** The expression a function returns, or `undefined` for one only the engine runs. */
+const readable = (fn: SurrealFunction): Ast | undefined => {
+	try {
+		return bodyOf(fn).ast;
+	} catch (error) {
+		if (error instanceof Outside) return undefined;
+		throw error;
+	}
+};
+
 /** The literals and patterns of a rule: where its answer may change. */
 export const limitsOf = (
 	ast: Ast,
@@ -2011,7 +2021,8 @@ export const limitsOf = (
 			const fn = functions.get(node.name);
 			if (fn !== undefined && !called.has(fn.name)) {
 				called.add(fn.name);
-				walk(bodyOf(fn).ast);
+				const body = readable(fn);
+				if (body !== undefined) walk(body);
 			}
 		}
 		for (const child of childrenOf(node)) walk(child);
