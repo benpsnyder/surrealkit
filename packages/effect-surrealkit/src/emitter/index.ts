@@ -28,4 +28,16 @@ export {
 	generate,
 } from './generate.js';
 export { decodeOptions, type EmitterOptions, OptionsError } from './options.js';
+export {
+	formatReport,
+	type RuleCounts,
+	report,
+	type StoreReport,
+} from './report.js';
+export type {
+	InexactField,
+	PlannedRule,
+	Problem,
+	UsedException,
+} from './rules.js';
 export { EMITTER_VERSION, PEER_VERSIONS } from './version.js';

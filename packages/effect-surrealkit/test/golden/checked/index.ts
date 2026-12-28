@@ -5,5 +5,6 @@ export * from "./ids.js";
 export * from "./pair.js";
 export * from "./ticket.js";
 export * from "./functions.js";
+export { EngineOnly } from "./_engine-only.js";
 export { manifest } from "./manifest.js";
 export { store } from "./_store.js";

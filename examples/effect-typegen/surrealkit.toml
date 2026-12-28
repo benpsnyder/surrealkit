@@ -8,5 +8,5 @@ json = "src/generated/schema.json"
 generated_at = false
 
 [typegen.emit.effect]
-command = "effect-surrealkit --store app"
+command = "effect-surrealkit --config emit.json"
 out = "src/generated/surreal"

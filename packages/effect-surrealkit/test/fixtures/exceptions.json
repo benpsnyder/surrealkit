@@ -1,0 +1,66 @@
+{
+	"corpus": [
+		{
+			"field": "kinds.k_any",
+			"type": "any",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "kinds.k_array",
+			"type": "array<any>",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "kinds.k_object",
+			"type": "object",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "kinds.k_object_flexible",
+			"type": "object FLEXIBLE",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "kinds.k_set",
+			"type": "set<any>",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "person.address",
+			"type": "object FLEXIBLE",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "person.display",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "person.notes",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "person.referenced_by",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "team.members",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "team.meta",
+			"type": "option<object FLEXIBLE>",
+			"reason": "the fixture holds this open kind on purpose"
+		}
+	],
+	"presence": [
+		{
+			"field": "m.flex",
+			"type": "option<object FLEXIBLE>",
+			"reason": "the fixture holds this open kind on purpose"
+		}
+	]
+}

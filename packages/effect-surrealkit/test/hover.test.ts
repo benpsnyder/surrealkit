@@ -49,11 +49,11 @@ const expected: Readonly<Record<string, string>> = {
             readonly city?: string;
         };
         readonly age?: number | undefined;
+        readonly pattern?: string | undefined;
         readonly manager?: (_RecordId<"person"> & Brand<"corpus/person">) | undefined;
         readonly mentor?: (_RecordId<"person"> & Brand<"corpus/person">) | undefined;
         readonly nickname?: string | undefined;
         readonly "odd.name"?: string | undefined;
-        readonly pattern?: string | undefined;
         ... 8 more ...;
         readonly updated_at?: DateTime | undefined;
     };

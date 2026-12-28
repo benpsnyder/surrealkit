@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { run } from '../src/cli/run.js';
 import {
 	at,
+	exampleConfigPath,
 	examplePath,
 	goldenDir,
 	readJson,
@@ -70,10 +71,19 @@ describe('effect-surrealkit CLI', () => {
 	it('writes the module set for a document file', async () => {
 		const cwd = tempDir();
 		const result = await cli(
-			['--input', examplePath, '--out', 'gen', '--store', 'corpus'],
+			[
+				'--input',
+				examplePath,
+				'--out',
+				'gen',
+				'--store',
+				'corpus',
+				'--config',
+				exampleConfigPath,
+			],
 			{ cwd },
 		);
-		expect(result.stderr).toMatch(/10 modules in .*gen \(10 updated\)/);
+		expect(result.stderr).toMatch(/11 modules in .*gen \(11 updated\)/);
 		expect(result.code).toBe(0);
 		expect(withoutToolVersionsIn(filesOf(join(cwd, 'gen')))).toEqual(
 			golden,
@@ -84,7 +94,10 @@ describe('effect-surrealkit CLI', () => {
 		const cwd = tempDir();
 		writeFileSync(
 			join(cwd, 'emit.json'),
-			JSON.stringify({ store: 'corpus' }),
+			JSON.stringify({
+				store: 'corpus',
+				...readJson(exampleConfigPath),
+			}),
 		);
 		const result = await cli(['--out', 'gen', '--config', 'emit.json'], {
 			cwd,
@@ -100,11 +113,29 @@ describe('effect-surrealkit CLI', () => {
 		const [a, b] = [tempDir(), tempDir()];
 		mkdirSync(join(b, 'nested', 'deeper'), { recursive: true });
 		await cli(
-			['--input', examplePath, '--out', 'out', '--store', 'corpus'],
+			[
+				'--input',
+				examplePath,
+				'--out',
+				'out',
+				'--store',
+				'corpus',
+				'--config',
+				exampleConfigPath,
+			],
 			{ cwd: a },
 		);
 		await cli(
-			['--input', examplePath, '--out', '../../out', '--store', 'corpus'],
+			[
+				'--input',
+				examplePath,
+				'--out',
+				'../../out',
+				'--store',
+				'corpus',
+				'--config',
+				exampleConfigPath,
+			],
 			{ cwd: join(b, 'nested', 'deeper') },
 		);
 		expect(filesOf(join(b, 'out'))).toEqual(filesOf(join(a, 'out')));
@@ -119,6 +150,8 @@ describe('effect-surrealkit CLI', () => {
 			'gen',
 			'--store',
 			'corpus',
+			'--config',
+			exampleConfigPath,
 		];
 		await cli(args, { cwd });
 		const before = statSync(join(cwd, 'gen', 'person.ts')).mtimeMs;
@@ -136,6 +169,8 @@ describe('effect-surrealkit CLI', () => {
 			'gen',
 			'--store',
 			'corpus',
+			'--config',
+			exampleConfigPath,
 		];
 		const missing = await cli([...args, '--check'], { cwd });
 		expect(missing.code).toBe(1);
@@ -212,12 +247,32 @@ describe('effect-surrealkit CLI', () => {
 				'gen',
 				'--store',
 				'corpus',
+				'--config',
+				exampleConfigPath,
 				'--acknowledge',
 				'structure-unknown-key=known 3.3.1 key',
 			],
 			{ stdin },
 		);
 		expect(accepted.code).toBe(0);
+	});
+
+	it('--report prints how exact the codecs are, and writes nothing', async () => {
+		const cwd = tempDir();
+		const args = ['--input', examplePath, '--store', 'corpus', '--report'];
+		const open = await cli(args, { cwd });
+		expect(open.code).toBe(0);
+		expect(open.stdout).toContain('stops the generation (4):');
+		const named = await cli([...args, '--config', exampleConfigPath], {
+			cwd,
+		});
+		expect(named.stdout).toContain('rules        6: 5 in the codec');
+		expect(named.stdout).toContain('exceptions   4');
+		expect(named.stdout).toContain(
+			'person.email: string::is_email($value): it calls string::is_email',
+		);
+		expect(named.stdout).not.toContain('stops the generation');
+		expect(readdirSync(cwd)).toEqual([]);
 	});
 
 	it('exits 2 on bad arguments and prints usage', async () => {
@@ -252,11 +307,14 @@ describe('effect-surrealkit CLI', () => {
 
 		it('prints the reply with every generated file and writes nothing', async () => {
 			const cwd = tempDir();
-			const result = await cli(['--store', 'corpus'], {
-				cwd,
-				stdin: stdin(),
-				env,
-			});
+			const result = await cli(
+				['--store', 'corpus', '--config', exampleConfigPath],
+				{
+					cwd,
+					stdin: stdin(),
+					env,
+				},
+			);
 			expect(result.code, result.stderr).toBe(0);
 			expect(result.stdout.endsWith('\n')).toBe(true);
 			const reply = JSON.parse(result.stdout) as {
@@ -277,11 +335,12 @@ describe('effect-surrealkit CLI', () => {
 			expect(result.stderr).not.toMatch(/warning: document:/);
 		});
 
-		it('refuses --out, --input and --check, and an unknown protocol', async () => {
+		it('refuses --out, --input, --check and --report, and an unknown protocol', async () => {
 			for (const flag of [
 				['--out', 'x'],
 				['--input', examplePath],
 				['--check'],
+				['--report'],
 			]) {
 				const result = await cli(['--store', 'corpus', ...flag], {
 					stdin: stdin(),
@@ -290,10 +349,13 @@ describe('effect-surrealkit CLI', () => {
 				expect(result.code).toBe(2);
 				expect(result.stderr).toMatch(/SurrealKit/);
 			}
-			const future = await cli(['--store', 'corpus'], {
-				stdin: stdin(),
-				env: { ...env, SURREALKIT_EMIT_PROTOCOL: '2' },
-			});
+			const future = await cli(
+				['--store', 'corpus', '--config', exampleConfigPath],
+				{
+					stdin: stdin(),
+					env: { ...env, SURREALKIT_EMIT_PROTOCOL: '2' },
+				},
+			);
 			expect(future.code).toBe(1);
 			expect(future.stderr).toMatch(/speaks protocol 1/);
 			expect(future.stdout).toBe('');
@@ -308,27 +370,36 @@ describe('effect-surrealkit CLI', () => {
 				reason: 'STRUCTURE returned a key the adapter does not map.',
 			});
 			const input = JSON.stringify(document);
-			const refused = await cli(['--store', 'corpus'], {
-				stdin: input,
-				env,
-			});
+			const refused = await cli(
+				['--store', 'corpus', '--config', exampleConfigPath],
+				{
+					stdin: input,
+					env,
+				},
+			);
 			expect(refused.code).toBe(1);
 			expect(refused.stdout).toBe('');
-			const accepted = await cli(['--store', 'corpus'], {
-				stdin: input,
-				env: {
-					...env,
-					SURREALKIT_EMIT_ACKNOWLEDGE: JSON.stringify({
-						'structure-unknown-key': 'known 3.3.1 key',
-					}),
+			const accepted = await cli(
+				['--store', 'corpus', '--config', exampleConfigPath],
+				{
+					stdin: input,
+					env: {
+						...env,
+						SURREALKIT_EMIT_ACKNOWLEDGE: JSON.stringify({
+							'structure-unknown-key': 'known 3.3.1 key',
+						}),
+					},
 				},
-			});
+			);
 			expect(accepted.code, accepted.stderr).toBe(0);
 			for (const bad of ['[]', '{"x": ""}', 'nope']) {
-				const result = await cli(['--store', 'corpus'], {
-					stdin: input,
-					env: { ...env, SURREALKIT_EMIT_ACKNOWLEDGE: bad },
-				});
+				const result = await cli(
+					['--store', 'corpus', '--config', exampleConfigPath],
+					{
+						stdin: input,
+						env: { ...env, SURREALKIT_EMIT_ACKNOWLEDGE: bad },
+					},
+				);
 				expect(result.code, bad).toBe(2);
 				expect(result.stdout).toBe('');
 			}

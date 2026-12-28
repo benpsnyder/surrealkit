@@ -1,0 +1,24 @@
+{
+	"exceptions": [
+		{
+			"field": "person.address",
+			"type": "object FLEXIBLE",
+			"reason": "the fixture holds this open kind on purpose"
+		},
+		{
+			"field": "person.display",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "team.members",
+			"type": "no TYPE",
+			"reason": "the fixture holds a field without TYPE on purpose"
+		},
+		{
+			"field": "team.meta",
+			"type": "option<object FLEXIBLE>",
+			"reason": "the fixture holds this open kind on purpose"
+		}
+	]
+}

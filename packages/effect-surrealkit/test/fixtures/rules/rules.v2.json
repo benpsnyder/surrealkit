@@ -1,0 +1,1495 @@
+{
+  "version": 2,
+  "semanticDigest": "sha256:deafc85d76822a4e603f9dfcbc5c649cf50279c4d0643c7b83df7661f0ba8a26",
+  "provenance": {
+    "generator": {
+      "name": "surrealkit",
+      "version": "1.0.0-rc.1"
+    },
+    "engine": {
+      "version": "4.0.0",
+      "build": "surrealdb-4.0.0",
+      "mode": "embedded"
+    },
+    "adapter": "structure-4.0",
+    "source": {
+      "kind": "compile",
+      "modules": [
+        "default"
+      ],
+      "files": [
+        {
+          "path": "schema/rules.surql",
+          "sha256": "7479256f4ffc0520f2b073da6b5201376efed5a82c0a17339b5f027e2bcbbc3d"
+        }
+      ]
+    },
+    "capabilities": {
+      "experimental": [],
+      "network": false
+    }
+  },
+  "tables": [
+    {
+      "name": "loan",
+      "type": {
+        "kind": "normal"
+      },
+      "schemafull": true,
+      "drop": false,
+      "permissions": {
+        "select": false,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "fields": [
+        {
+          "path": [
+            "closed"
+          ],
+          "kind": {
+            "kind": "datetime"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value > $this.opened"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD closed ON loan TYPE none | datetime ASSERT $value > $this.opened PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "closing"
+          ],
+          "kind": {
+            "kind": "object"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD closing ON loan TYPE none | object PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "closing",
+            "by"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len(string::trim($value)) > 0"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD closing.by ON loan TYPE string ASSERT string::len(string::trim($value)) > 0 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "closing",
+            "fee"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value <= $this.closing.limit"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD closing.fee ON loan TYPE int ASSERT $value <= $this.closing.limit PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "closing",
+            "limit"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "default": {
+            "mode": "create",
+            "expr": "5"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD closing.limit ON loan TYPE int DEFAULT 5 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "copies"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value > 0 AND ($value < 10 OR $value = 12)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD copies ON loan TYPE int ASSERT $value > 0 AND ($value < 10 OR $value = 12) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "day_from"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "fn::is_day($value)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD day_from ON loan TYPE string ASSERT fn::is_day($value) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "day_to"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value = NONE OR fn::is_day($value) AND $value >= day_from"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD day_to ON loan TYPE none | string ASSERT $value = NONE OR fn::is_day($value) AND $value >= day_from PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "digest"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::matches($value, '^[0-9a-f]{64}$') AND $value = crypto::sha256(title)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD digest ON loan TYPE string ASSERT string::matches($value, '^[0-9a-f]{64}$') AND $value = crypto::sha256(title) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "kinds"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "objectLiteral",
+              "fields": [
+                {
+                  "name": "count",
+                  "kind": {
+                    "kind": "int"
+                  },
+                  "optional": false
+                },
+                {
+                  "name": "kind",
+                  "kind": {
+                    "kind": "string"
+                  },
+                  "optional": false
+                }
+              ]
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "array::len(array::distinct($value.kind)) = array::len($value) AND array::len($value[WHERE !string::matches(kind, '^[a-z]+$') OR count < 1]) = 0"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD kinds ON loan TYPE array<{ count: int, kind: string }> ASSERT array::len(array::distinct($value.kind)) = array::len($value) AND array::len($value[WHERE !string::matches(kind, '^[a-z]+$') OR count < 1]) = 0 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "kinds",
+            "*"
+          ],
+          "kind": {
+            "kind": "objectLiteral",
+            "fields": [
+              {
+                "name": "count",
+                "kind": {
+                  "kind": "int"
+                },
+                "optional": false
+              },
+              {
+                "name": "kind",
+                "kind": {
+                  "kind": "string"
+                },
+                "optional": false
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD kinds.* ON loan TYPE { count: int, kind: string } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "label"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD label ON loan TYPE string PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "lender"
+          ],
+          "kind": {
+            "kind": "record",
+            "tables": [
+              "reader"
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "record::id($value)[0] = $this.label"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD lender ON loan TYPE record<reader> ASSERT record::id($value)[0] = $this.label PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "lines"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "object"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD lines ON loan TYPE array<object> PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "lines",
+            "*"
+          ],
+          "kind": {
+            "kind": "object"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD lines.* ON loan TYPE object PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "lines",
+            "*",
+            "amount"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value <= $this.copies"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD lines.*.amount ON loan TYPE int ASSERT $value <= $this.copies PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "lines",
+            "*",
+            "sku"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::matches($value, '^[A-Z]{2}$')"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD lines.*.sku ON loan TYPE string ASSERT string::matches($value, '^[A-Z]{2}$') PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "mark"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": true,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value = NONE OR string::matches($value, '^x.y$') AND $value != 'x-y'"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD mark ON loan TYPE none | string ASSERT $value = NONE OR string::matches($value, '^x.y$') AND $value != 'x-y' PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "note"
+          ],
+          "kind": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "null"
+              },
+              {
+                "kind": "string"
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value = NULL OR string::len($value) >= 2"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD note ON loan TYPE string | null ASSERT $value = NULL OR string::len($value) >= 2 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "number"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 1 AND $value <= 16 AND label = fn::label(year, $value)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD number ON loan TYPE int ASSERT $value >= 1 AND $value <= 16 AND label = fn::label(year, $value) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "opened"
+          ],
+          "kind": {
+            "kind": "datetime"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": true,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD opened ON loan TYPE datetime READONLY PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "owner"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value = <string> $auth.id"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD owner ON loan TYPE string ASSERT $value = <string> $auth.id PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "parts"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "objectLiteral",
+              "fields": [
+                {
+                  "name": "side",
+                  "kind": {
+                    "kind": "union",
+                    "variants": [
+                      {
+                        "kind": "literal",
+                        "type": "string",
+                        "value": "left"
+                      },
+                      {
+                        "kind": "literal",
+                        "type": "string",
+                        "value": "right"
+                      }
+                    ]
+                  },
+                  "optional": false
+                },
+                {
+                  "name": "units",
+                  "kind": {
+                    "kind": "int"
+                  },
+                  "optional": false
+                }
+              ]
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "fn::even($value)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD parts ON loan TYPE array<{ side: 'left' | 'right', units: int }> ASSERT fn::even($value) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "parts",
+            "*"
+          ],
+          "kind": {
+            "kind": "objectLiteral",
+            "fields": [
+              {
+                "name": "side",
+                "kind": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "kind": "literal",
+                      "type": "string",
+                      "value": "left"
+                    },
+                    {
+                      "kind": "literal",
+                      "type": "string",
+                      "value": "right"
+                    }
+                  ]
+                },
+                "optional": false
+              },
+              {
+                "name": "units",
+                "kind": {
+                  "kind": "int"
+                },
+                "optional": false
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD parts.* ON loan TYPE { side: 'left' | 'right', units: int } PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "plan"
+          ],
+          "kind": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "objectLiteral",
+                "fields": [
+                  {
+                    "name": "kind",
+                    "kind": {
+                      "kind": "literal",
+                      "type": "string",
+                      "value": "daily"
+                    },
+                    "optional": false
+                  },
+                  {
+                    "name": "times",
+                    "kind": {
+                      "kind": "int"
+                    },
+                    "optional": false
+                  }
+                ]
+              },
+              {
+                "kind": "objectLiteral",
+                "fields": [
+                  {
+                    "name": "day",
+                    "kind": {
+                      "kind": "union",
+                      "variants": [
+                        {
+                          "kind": "int"
+                        },
+                        {
+                          "kind": "literal",
+                          "type": "string",
+                          "value": "last"
+                        }
+                      ]
+                    },
+                    "optional": false
+                  },
+                  {
+                    "name": "kind",
+                    "kind": {
+                      "kind": "literal",
+                      "type": "string",
+                      "value": "monthly"
+                    },
+                    "optional": false
+                  },
+                  {
+                    "name": "months",
+                    "kind": {
+                      "kind": "array",
+                      "item": {
+                        "kind": "int"
+                      }
+                    },
+                    "optional": true
+                  }
+                ]
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value.kind != 'monthly' OR ($value.day = 'last' OR $value.day >= 1 AND $value.day <= 28) AND array::len($value.months ?? []) <= 12"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD plan ON loan TYPE { kind: 'daily', times: int } | { day: 'last' | int, kind: 'monthly', months: none | array<int> } ASSERT $value.kind != 'monthly' OR ($value.day = 'last' OR $value.day >= 1 AND $value.day <= 28) AND array::len($value.months ?? []) <= 12 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "price"
+          ],
+          "kind": {
+            "kind": "decimal"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 0dec AND $value < 100.5dec",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "decimal",
+                "min": {
+                  "value": "0",
+                  "inclusive": true
+                },
+                "max": {
+                  "value": "100.5",
+                  "inclusive": false
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD price ON loan TYPE decimal ASSERT $value >= 0dec AND $value < 100.5dec PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "revision"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 1 AND $value = ($before ?? 0) + 1"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD revision ON loan TYPE int ASSERT $value >= 1 AND $value = ($before ?? 0) + 1 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "shelf_code"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "fn::known($value)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD shelf_code ON loan TYPE string ASSERT fn::known($value) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "slug"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "value": {
+            "expr": "string::lowercase($value)",
+            "readsInput": true
+          },
+          "assert": {
+            "expr": "string::matches($value, '^[a-z]+$')"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD slug ON loan TYPE string VALUE string::lowercase($value) ASSERT string::matches($value, '^[a-z]+$') PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "state"
+          ],
+          "kind": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "literal",
+                "type": "string",
+                "value": "closed"
+              },
+              {
+                "kind": "literal",
+                "type": "string",
+                "value": "open"
+              }
+            ]
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "default": {
+            "mode": "create",
+            "expr": "'open'"
+          },
+          "assert": {
+            "expr": "($value = 'closed') = ($this.closing != NONE)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD state ON loan TYPE 'open' | 'closed' DEFAULT 'open' ASSERT ($value = 'closed') = ($this.closing != NONE) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "tags"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "string"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "array::all($value, |$tag: string| string::len($tag) > 1)"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD tags ON loan TYPE array<string> ASSERT array::all($value, |$tag: string| string::len($tag) > 1) PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "tags",
+            "*"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD tags.* ON loan TYPE string PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "term"
+          ],
+          "kind": {
+            "kind": "duration"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 1h AND $value <= 4w",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "duration",
+                "min": {
+                  "value": "1h",
+                  "inclusive": true
+                },
+                "max": {
+                  "value": "4w",
+                  "inclusive": true
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD term ON loan TYPE duration ASSERT $value >= 1h AND $value <= 4w PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "title"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::len(string::trim($value)) > 0 AND string::len($value) <= 20"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD title ON loan TYPE string ASSERT string::len(string::trim($value)) > 0 AND string::len($value) <= 20 PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "weight"
+          ],
+          "kind": {
+            "kind": "float"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value >= 0.5f",
+            "recognized": [
+              {
+                "type": "range",
+                "valueKind": "float",
+                "min": {
+                  "value": "0.5",
+                  "inclusive": true
+                }
+              }
+            ]
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD weight ON loan TYPE float ASSERT $value >= 0.5f PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "year"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD year ON loan TYPE int PERMISSIONS FULL"
+        }
+      ],
+      "indexes": [],
+      "events": [],
+      "define": "DEFINE TABLE loan TYPE NORMAL SCHEMAFULL PERMISSIONS NONE"
+    },
+    {
+      "name": "shelf",
+      "type": {
+        "kind": "normal"
+      },
+      "schemafull": true,
+      "drop": false,
+      "permissions": {
+        "select": false,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "idKey": {
+        "kind": "tuple",
+        "items": [
+          {
+            "kind": "string"
+          },
+          {
+            "kind": "int"
+          }
+        ]
+      },
+      "fields": [
+        {
+          "path": [
+            "code"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "string::matches($value, '^[a-z][a-z0-9/._-]{0,15}$') AND $value = record::id($this.id)[0]"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD code ON shelf TYPE string ASSERT string::matches($value, '^[a-z][a-z0-9/._-]{0,15}$') AND $value = record::id($this.id)[0] PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "row"
+          ],
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "assert": {
+            "expr": "$value = record::id($this.id)[1] AND $value >= 1 AND $value <= 40"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD row ON shelf TYPE int ASSERT $value = record::id($this.id)[1] AND $value >= 1 AND $value <= 40 PERMISSIONS FULL"
+        }
+      ],
+      "indexes": [],
+      "events": [],
+      "define": "DEFINE TABLE shelf TYPE NORMAL SCHEMAFULL PERMISSIONS NONE"
+    }
+  ],
+  "functions": [
+    {
+      "name": "fn::even",
+      "args": [
+        {
+          "name": "parts",
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "objectLiteral",
+              "fields": [
+                {
+                  "name": "side",
+                  "kind": {
+                    "kind": "union",
+                    "variants": [
+                      {
+                        "kind": "literal",
+                        "type": "string",
+                        "value": "left"
+                      },
+                      {
+                        "kind": "literal",
+                        "type": "string",
+                        "value": "right"
+                      }
+                    ]
+                  },
+                  "optional": false
+                },
+                {
+                  "name": "units",
+                  "kind": {
+                    "kind": "int"
+                  },
+                  "optional": false
+                }
+              ]
+            }
+          },
+          "optional": false,
+          "omittable": false
+        }
+      ],
+      "block": "{ RETURN math::sum($parts[WHERE side = 'left'].units) = math::sum($parts[WHERE side = 'right'].units) }",
+      "permissions": true
+    },
+    {
+      "name": "fn::is_day",
+      "args": [
+        {
+          "name": "day",
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "omittable": false
+        }
+      ],
+      "block": "{ RETURN string::matches($day, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') AND string::is_datetime(string::concat($day, 'T00:00:00'), '%Y-%m-%dT%H:%M:%S') }",
+      "permissions": true
+    },
+    {
+      "name": "fn::known",
+      "args": [
+        {
+          "name": "shelf",
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "omittable": false
+        }
+      ],
+      "block": "{ LET $found = (SELECT VALUE id FROM shelf WHERE code = $shelf); RETURN array::len($found) = 1; }",
+      "permissions": true
+    },
+    {
+      "name": "fn::label",
+      "args": [
+        {
+          "name": "year",
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "omittable": false
+        },
+        {
+          "name": "number",
+          "kind": {
+            "kind": "int"
+          },
+          "optional": false,
+          "omittable": false
+        }
+      ],
+      "block": "{ RETURN string::concat(<string> $year, '-', (IF $number < 10 { '0' } ELSE { '' }), <string> $number) }",
+      "permissions": true
+    }
+  ],
+  "params": [],
+  "accesses": [],
+  "analyzers": [],
+  "sequences": [],
+  "buckets": [],
+  "apis": [],
+  "modules": [],
+  "configs": [],
+  "users": [],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "closed"
+      ],
+      "source": "$value > $this.opened",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "closing",
+        "by"
+      ],
+      "source": "string::len(string::trim($value)) > 0",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "closing",
+        "fee"
+      ],
+      "source": "$value <= $this.closing.limit",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "shelf",
+      "field": [
+        "code"
+      ],
+      "source": "string::matches($value, '^[a-z][a-z0-9/._-]{0,15}$') AND $value = record::id($this.id)[0]",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "copies"
+      ],
+      "source": "$value > 0 AND ($value < 10 OR $value = 12)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "day_from"
+      ],
+      "source": "fn::is_day($value)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "day_to"
+      ],
+      "source": "$value = NONE OR fn::is_day($value) AND $value >= day_from",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "digest"
+      ],
+      "source": "string::matches($value, '^[0-9a-f]{64}$') AND $value = crypto::sha256(title)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "kinds"
+      ],
+      "source": "array::len(array::distinct($value.kind)) = array::len($value) AND array::len($value[WHERE !string::matches(kind, '^[a-z]+$') OR count < 1]) = 0",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "lender"
+      ],
+      "source": "record::id($value)[0] = $this.label",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "lines",
+        "*",
+        "amount"
+      ],
+      "source": "$value <= $this.copies",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "lines",
+        "*",
+        "sku"
+      ],
+      "source": "string::matches($value, '^[A-Z]{2}$')",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "mark"
+      ],
+      "source": "$value = NONE OR string::matches($value, '^x.y$') AND $value != 'x-y'",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "note"
+      ],
+      "source": "$value = NULL OR string::len($value) >= 2",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "number"
+      ],
+      "source": "$value >= 1 AND $value <= 16 AND label = fn::label(year, $value)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "owner"
+      ],
+      "source": "$value = <string> $auth.id",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "parts"
+      ],
+      "source": "fn::even($value)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "plan"
+      ],
+      "source": "$value.kind != 'monthly' OR ($value.day = 'last' OR $value.day >= 1 AND $value.day <= 28) AND array::len($value.months ?? []) <= 12",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "revision"
+      ],
+      "source": "$value >= 1 AND $value = ($before ?? 0) + 1",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "shelf",
+      "field": [
+        "row"
+      ],
+      "source": "$value = record::id($this.id)[1] AND $value >= 1 AND $value <= 40",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "shelf_code"
+      ],
+      "source": "fn::known($value)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "slug"
+      ],
+      "source": "string::matches($value, '^[a-z]+$')",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "state"
+      ],
+      "source": "($value = 'closed') = ($this.closing != NONE)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "tags"
+      ],
+      "source": "array::all($value, |$tag: string| string::len($tag) > 1)",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "loan",
+      "field": [
+        "title"
+      ],
+      "source": "string::len(string::trim($value)) > 0 AND string::len($value) <= 20",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "function-return-undeclared",
+      "function": "fn::even",
+      "source": "{ RETURN math::sum($parts[WHERE side = 'left'].units) = math::sum($parts[WHERE side = 'right'].units) }",
+      "reason": "Function declares no return kind; its result is typed as unknown."
+    },
+    {
+      "severity": "info",
+      "code": "function-return-undeclared",
+      "function": "fn::is_day",
+      "source": "{ RETURN string::matches($day, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') AND string::is_datetime(string::concat($day, 'T00:00:00'), '%Y-%m-%dT%H:%M:%S') }",
+      "reason": "Function declares no return kind; its result is typed as unknown."
+    },
+    {
+      "severity": "info",
+      "code": "function-return-undeclared",
+      "function": "fn::known",
+      "source": "{ LET $found = (SELECT VALUE id FROM shelf WHERE code = $shelf); RETURN array::len($found) = 1; }",
+      "reason": "Function declares no return kind; its result is typed as unknown."
+    },
+    {
+      "severity": "info",
+      "code": "function-return-undeclared",
+      "function": "fn::label",
+      "source": "{ RETURN string::concat(<string> $year, '-', (IF $number < 10 { '0' } ELSE { '' }), <string> $number) }",
+      "reason": "Function declares no return kind; its result is typed as unknown."
+    }
+  ]
+}

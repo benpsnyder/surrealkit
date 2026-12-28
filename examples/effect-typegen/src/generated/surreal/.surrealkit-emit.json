@@ -2,6 +2,7 @@
   "emitter": "effect",
   "protocol": 1,
   "files": [
+    "_engine-only.ts",
     "_store.ts",
     "functions.ts",
     "ids.ts",

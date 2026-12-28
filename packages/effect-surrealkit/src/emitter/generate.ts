@@ -35,6 +35,7 @@ import {
 	type EmitterOptions,
 	type OptionsError,
 } from './options.js';
+import { type DocumentPlan, planDocument } from './rules.js';
 import { printTable } from './tables.js';
 import { EMITTER_VERSION, PEER_VERSIONS } from './version.js';
 
@@ -135,7 +136,9 @@ const checkNames = (
 	registry: IdRegistry,
 ): ReadonlyMap<string, string> => {
 	const files = new Map<string, string>();
-	const exports = new Map<string, string>();
+	const exports = new Map<string, string>([
+		['EngineOnly', 'the list of rules only the engine asks'],
+	]);
 	const claim = (
 		map: Map<string, string>,
 		name: string,
@@ -628,6 +631,33 @@ const printStore = (
 	);
 };
 
+/** `_engine-only.ts`: every rule no codec asks, or no write codec asks. */
+const printEngineOnly = (plan: DocumentPlan): string => {
+	const entries = [...plan.tables.values()].flatMap(({ rules }) =>
+		rules.flatMap((rule) =>
+			rule.reason === undefined
+				? []
+				: [
+						`\t{ table: ${json(rule.table)}, field: ${json(rule.path.join('.'))}, rule: ${json(rule.text)}, reason: ${json(rule.reason)}, on: ${json(rule.place === 'engine' ? 'every write' : 'create')} },`,
+					],
+		),
+	);
+	return assemble(
+		'import type { EngineOnlyRule } from "effect-surrealkit";',
+		[
+			'/**',
+			' * The rules of this store that a codec cannot ask, each with the reason.',
+			' * Only the engine refuses what breaks one of them. `on: "create"` marks a',
+			' * rule that the codec of a stored row asks, and that of a CREATE does not.',
+			' * A Merge holds a part of a row, so it is asked no rule over several fields.',
+			' */',
+			entries.length === 0
+				? 'export const EngineOnly = [] as const satisfies ReadonlyArray<EngineOnlyRule>;'
+				: `export const EngineOnly = [\n${entries.join('\n')}\n] as const satisfies ReadonlyArray<EngineOnlyRule>;`,
+		].join('\n'),
+	);
+};
+
 /** Generates the module set from an already decoded document and options. */
 export const emit = (
 	document: SchemaDocument,
@@ -667,6 +697,12 @@ export const emit = (
 		});
 	const tables = [...document.tables].sort((a, b) => compare(a.name, b.name));
 	checkFieldOptions(document, options, warnings);
+	const plan = planDocument(document, options);
+	if (plan.problems.length > 0) {
+		fail(
+			`${plan.problems.length === 1 ? 'a field or rule is' : `${plan.problems.length} fields or rules are`} not exact in the generated codecs. Change the schema, or name each in the emitter options (exceptions) with the reason it stays:\n${plan.problems.map(({ message }) => `  ${message}`).join('\n')}`,
+		);
+	}
 
 	// Visit each endpoint once in sorted relation order. Repeating a table
 	// in an endpoint list must not duplicate the relation in its descriptor.
@@ -689,6 +725,7 @@ export const emit = (
 			table,
 			scope,
 			options,
+			plan: plan.tables.get(table.name) ?? { rules: [], inexact: [] },
 			relations: relations.get(table.name) ?? { in: [], out: [] },
 		});
 		const ownId = registry.table(table.name);
@@ -768,6 +805,8 @@ export const emit = (
 		content: printStore(tables, functions, registry, options, ext),
 	});
 
+	files.push({ path: '_engine-only.ts', content: printEngineOnly(plan) });
+
 	if (options.layer) {
 		if (files.some((f) => f.path === '_layer.ts'))
 			fail('the store Layer reserves _layer.ts');
@@ -790,6 +829,7 @@ export const emit = (
 			(table) => `export * from "./${registry.file(table.name)}${ext}";`,
 		),
 		`export * from "./functions${ext}";`,
+		`export { EngineOnly } from "./_engine-only${ext}";`,
 		`export { manifest } from "./manifest${ext}";`,
 		`export { store } from "./_store${ext}";`,
 	].join('\n');

@@ -78,6 +78,8 @@ export {
 	taggedRecordId,
 } from './record-id.js';
 export { createKey, ExactInput, NoneAsAbsent, stripNone } from './row.js';
+export type { EngineOnlyRule } from './rule.js';
+export * as Rule from './rule.js';
 export {
 	Bytes,
 	Float,

@@ -27,6 +27,27 @@ const FieldOptions = Schema.Struct({
 	content: Schema.optionalKey(PresenceOverride),
 });
 
+const Reason = Schema.String.check(Schema.isMinLength(1));
+
+/**
+ * One field the generator would stop at, named: a type that is not exact
+ * (`type`, as the error spells it) or a rule the codec cannot ask or the
+ * engine does not run (`rule`, as the error spells it), with the reason why
+ * it stays. An exception that names nothing is an error.
+ */
+const FieldException = Schema.Union([
+	Schema.Struct({
+		field: Schema.String,
+		type: Schema.String,
+		reason: Reason,
+	}),
+	Schema.Struct({
+		field: Schema.String,
+		rule: Schema.String,
+		reason: Reason,
+	}),
+]);
+
 export const EmitterOptions = Schema.Struct({
 	/**
 	 * The logical store the schema belongs to. Record-id brands are
@@ -67,6 +88,12 @@ export const EmitterOptions = Schema.Struct({
 		),
 	),
 	fields: Schema.optionalKey(Schema.Record(Schema.String, FieldOptions)),
+	/**
+	 * The fields and rules generation may proceed past although they are not
+	 * exact, each by name. For a schema that is not ready yet: there is no
+	 * setting that lets all of them through.
+	 */
+	exceptions: Schema.optionalKey(Schema.Array(FieldException)),
 	/** PascalCase names for tables whose default names collide. */
 	names: Schema.optionalKey(
 		Schema.Record(

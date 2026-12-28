@@ -8,5 +8,6 @@ export * from "./payment.js";
 export * from "./team.js";
 export * from "./wallet.js";
 export * from "./functions.js";
+export { EngineOnly } from "./_engine-only.js";
 export { manifest } from "./manifest.js";
 export { store } from "./_store.js";

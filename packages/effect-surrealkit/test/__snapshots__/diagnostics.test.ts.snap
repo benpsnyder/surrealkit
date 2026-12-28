@@ -1562,7 +1562,7 @@ exports[`type diagnostics > schema/computed-field-in-create 1`] = `
 
 exports[`type diagnostics > schema/computed-field-in-merge 1`] = `
 [
-  "TS2353: Object literal may only specify known properties, and 'display' does not exist in type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; readonly age?: number | undefined; ... 11 more ...; readonly updated_at?: DateTime | undefined; }'.",
+  "TS2353: Object literal may only specify known properties, and 'display' does not exist in type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly pattern?: string | undefined; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; ... 11 more ...; readonly updated_at?: DateTime | undefined; }'.",
 ]
 `;
 
@@ -1683,7 +1683,7 @@ exports[`type diagnostics > schema/native-row-as-json 1`] = `
 
 exports[`type diagnostics > schema/none-for-plain-default 1`] = `
 [
-  "TS2375: Type '{ role: undefined; }' is not assignable to type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; readonly age?: number | undefined; ... 11 more ...; readonly updated_at?: DateTime | undefined; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  "TS2375: Type '{ role: undefined; }' is not assignable to type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly pattern?: string | undefined; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; ... 11 more ...; readonly updated_at?: DateTime | undefined; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
   Types of property 'role' are incompatible.
     Type 'undefined' is not assignable to type '"owner" | "member" | "admin"'.",
 ]
@@ -1691,7 +1691,7 @@ exports[`type diagnostics > schema/none-for-plain-default 1`] = `
 
 exports[`type diagnostics > schema/none-for-required-field 1`] = `
 [
-  "TS2375: Type '{ name: undefined; }' is not assignable to type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; readonly age?: number | undefined; ... 11 more ...; readonly updated_at?: DateTime | undefined; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  "TS2375: Type '{ name: undefined; }' is not assignable to type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly pattern?: string | undefined; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; ... 11 more ...; readonly updated_at?: DateTime | undefined; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
   Types of property 'name' are incompatible.
     Type 'undefined' is not assignable to type 'string'.",
 ]
@@ -1722,7 +1722,7 @@ exports[`type diagnostics > schema/readonly-field-in-content 1`] = `
 
 exports[`type diagnostics > schema/readonly-field-in-merge 1`] = `
 [
-  "TS2353: Object literal may only specify known properties, and 'created_at' does not exist in type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; readonly age?: number | undefined; ... 11 more ...; readonly updated_at?: DateTime | undefined; }'.",
+  "TS2353: Object literal may only specify known properties, and 'created_at' does not exist in type '{ readonly name?: string; readonly role?: "owner" | "member" | "admin"; readonly pattern?: string | undefined; readonly address?: { readonly [x: string]: SurrealMergeValue; readonly city?: string; }; ... 11 more ...; readonly updated_at?: DateTime | undefined; }'.",
 ]
 `;
 
@@ -1764,7 +1764,7 @@ exports[`type diagnostics > schema/replace-changes-presence 1`] = `
 
 exports[`type diagnostics > schema/replace-unshared-field 1`] = `
 [
-  "TS2345: Argument of type '"address"' is not assignable to parameter of type '"name" | "role" | "age" | "display" | "manager" | "mentor" | "nickname" | "odd.name" | "pattern" | "email" | "ssn" | "bio" | "created_at" | "phones" | "score" | "tags" | "touched_at" | "updated_at"'.",
+  "TS2345: Argument of type '"address"' is not assignable to parameter of type '"name" | "role" | "pattern" | "age" | "display" | "manager" | "mentor" | "nickname" | "odd.name" | "email" | "ssn" | "bio" | "created_at" | "phones" | "score" | "tags" | "touched_at" | "updated_at"'.",
 ]
 `;
 

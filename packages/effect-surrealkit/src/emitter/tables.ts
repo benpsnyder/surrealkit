@@ -30,6 +30,7 @@ import {
 } from './kinds.js';
 import { propertyAccess, propertyKey } from './names.js';
 import type { EmitterOptions } from './options.js';
+import type { PlannedRule, TablePlan } from './rules.js';
 
 export const OPERATIONS: ReadonlyArray<Operation> = [
 	'select',
@@ -38,7 +39,7 @@ export const OPERATIONS: ReadonlyArray<Operation> = [
 	'content',
 ];
 
-interface FieldNode {
+export interface FieldNode {
 	readonly key: string;
 	readonly path: ReadonlyArray<string>;
 	field: Field | undefined;
@@ -53,7 +54,7 @@ const node = (path: ReadonlyArray<string>): FieldNode => ({
 });
 
 /** Builds the field tree; parents the engine accepted implicitly get nodes. */
-const buildTree = (fields: ReadonlyArray<Field>): FieldNode => {
+export const buildTree = (fields: ReadonlyArray<Field>): FieldNode => {
 	const root = node([]);
 	for (const field of fields) {
 		let current = root;
@@ -92,7 +93,7 @@ interface Info {
 const sortedChildren = (parent: FieldNode): FieldNode[] =>
 	[...parent.children.values()].sort((a, b) => compare(a.key, b.key));
 
-const namedChildren = (parent: FieldNode): FieldNode[] =>
+export const namedChildren = (parent: FieldNode): FieldNode[] =>
 	sortedChildren(parent).filter((child) => child.key !== '*');
 
 /**
@@ -101,7 +102,7 @@ const namedChildren = (parent: FieldNode): FieldNode[] =>
  * like `TYPE object DEFAULT ALWAYS {}` — always selected, optional and
  * resettable unless a child is required, in which case it must be written.
  */
-const infoOf = (fieldNode: FieldNode): Info => {
+export const infoOf = (fieldNode: FieldNode): Info => {
 	const field = fieldNode.field;
 	const named = namedChildren(fieldNode);
 	const childRequired = named.some((child) => !admitsNone(infoOf(child)));
@@ -242,7 +243,11 @@ const struct = (
 		: body;
 };
 
-class TablePrinter {
+/** Adds checks to a printed schema, into the `.check(…)` it may end with. */
+const withChecks = (code: string, checks: ReadonlyArray<string>): string =>
+	checks.length === 0 ? code : `${code}.check(${checks.join(', ')})`;
+
+export class TablePrinter {
 	readonly root: FieldNode;
 	readonly isRelation: boolean;
 	readonly lightweight: boolean;
@@ -258,6 +263,10 @@ class TablePrinter {
 		 * optional, because SurrealDB returns it as NONE without an error.
 		 */
 		readonly visible = false,
+		/** Which rule of the table goes where; none while the plan is made. */
+		readonly plan: TablePlan = { rules: [], inexact: [] },
+		/** The rules this printer has printed, for the audit of a table. */
+		readonly asked: Set<PlannedRule> = new Set(),
 	) {
 		this.root = buildTree(
 			table.fields.map((field) => {
@@ -322,6 +331,22 @@ class TablePrinter {
 			: presence;
 	}
 
+	private rulesAt(path: ReadonlyArray<string>): PlannedRule[] {
+		const key = path.join('\0');
+		return this.plan.rules.filter(
+			(rule) => rule.place === 'field' && rule.path.join('\0') === key,
+		);
+	}
+
+	/** Whether a rule stands at an element, or at a field inside it. */
+	private rulesWithin(path: ReadonlyArray<string>): boolean {
+		return this.plan.rules.some(
+			(rule) =>
+				rule.place === 'field' &&
+				path.every((key, i) => rule.path[i] === key),
+		);
+	}
+
 	/** The schema of one field in one operation, before its own presence. */
 	field(
 		fieldNode: FieldNode,
@@ -354,6 +379,7 @@ class TablePrinter {
 		const item =
 			elementNode !== undefined &&
 			(elementNode.children.size > 0 ||
+				this.rulesWithin(elementNode.path) ||
 				(openCollection && infoOf(elementNode).kind !== undefined))
 				? this.field(elementNode, operation, indent, true)
 				: undefined;
@@ -370,7 +396,23 @@ class TablePrinter {
 			...(object !== undefined && { object }),
 			...(item !== undefined && { item }),
 		});
-		return applyRefinements(printed, info.kind, info.recognized, ctx);
+		const refined = applyRefinements(
+			printed,
+			info.kind,
+			info.recognized,
+			ctx,
+		);
+		const rules = this.rulesAt(fieldNode.path);
+		for (const rule of rules) this.asked.add(rule);
+		// A Merge holds a part of an object, which a rule over the whole object
+		// cannot judge.
+		const partial = operation === 'merge' && !element && named.length > 0;
+		const checks = partial
+			? []
+			: rules.flatMap(({ check }) =>
+					check === undefined ? [] : [check],
+				);
+		return withChecks(refined, checks);
 	}
 
 	object(
@@ -503,6 +545,7 @@ export interface TableInput {
 	readonly table: Table;
 	readonly scope: ModuleScope;
 	readonly options: EmitterOptions;
+	readonly plan: TablePlan;
 	/** Relation tables using this table as `in` / `out`. */
 	readonly relations: {
 		readonly in: ReadonlyArray<string>;
@@ -543,6 +586,7 @@ const printVisible = (
 	reference: (field: FieldNode) => string,
 	selectCode: (field: FieldNode) => string | undefined,
 	open: boolean,
+	checked: (code: string) => string,
 ): string[] => {
 	const byKey = new Map(fields.map((field) => [field.key, field]));
 	let changed = false;
@@ -572,7 +616,7 @@ const printVisible = (
 	}
 	return [
 		`/** \`${name}\` as a session reads it when field permissions may hide fields: each field whose select permission is not FULL may be NONE (absent). Build statements from \`readAs(${name}Table)\`. */`,
-		`export const ${visible} = ${struct(entries, 0, open)};`,
+		`export const ${visible} = ${checked(struct(entries, 0, open))};`,
 		...types,
 		'',
 	];
@@ -609,7 +653,17 @@ export const printTable = (input: TableInput): string => {
 		const key = field.path[0];
 		return alias && key !== undefined ? [{ key, alias }] : [];
 	});
-	const printer = new TablePrinter(table, scope, options);
+	const { plan } = input;
+	const asked = new Set<PlannedRule>();
+	const printer = new TablePrinter(
+		table,
+		scope,
+		options,
+		'native',
+		false,
+		plan,
+		asked,
+	);
 	const fields = printer.topLevel();
 	const operations: ReadonlyArray<Operation> = printer.lightweight
 		? ['select']
@@ -706,6 +760,9 @@ export const printTable = (input: TableInput): string => {
 			...(world !== undefined && { world }),
 		});
 
+	const rowRules = printRowRules(plan);
+	lines.push(...rowRules.lines);
+
 	for (const operation of operations) {
 		const name = `${pascal}${SUFFIX[operation]}`;
 		const entries: Array<readonly [string, string]> = [];
@@ -744,7 +801,7 @@ export const printTable = (input: TableInput): string => {
 				: '';
 		lines.push(`/** ${VARIANT_DOCS[operation](table.name)}${derived} */`);
 		lines.push(
-			`export const ${name} = ${struct(entries, 0, open, 'native', operation === 'merge')};`,
+			`export const ${name} = ${rowRules.checked(struct(entries, 0, open, 'native', operation === 'merge'), operation)};`,
 		);
 		exportType(name);
 		lines.push('');
@@ -762,13 +819,21 @@ export const printTable = (input: TableInput): string => {
 					name,
 					entries,
 					fields,
-					new TablePrinter(table, scope, options, 'native', true),
+					new TablePrinter(
+						table,
+						scope,
+						options,
+						'native',
+						true,
+						plan,
+					),
 					(field) =>
 						sharedKeys.has(field.key)
 							? `${fieldsName}${propertyAccess(field.key)}`
 							: (codes.get(field.key)?.get('select') as string),
 					(field) => codes.get(field.key)?.get('select'),
 					open,
+					(code) => rowRules.checked(code, 'visible'),
 				),
 			);
 		}
@@ -933,9 +998,94 @@ export const printTable = (input: TableInput): string => {
 			endpoint,
 			relationType,
 			parts.map((part) => [part.name, partCode(part, 'json')] as const),
+			(code) => rowRules.checked(code, 'select'),
 		),
 	);
+	// The last guard of "nothing is lost": a rule the plan gave to a field
+	// that this module did not print.
+	const lost = plan.rules.filter(
+		(rule) => rule.place === 'field' && !asked.has(rule),
+	);
+	if (lost.length > 0) {
+		throw new Error(
+			`defect of the generator: ${lost
+				.map(
+					(rule) =>
+						`${table.name}.${rule.path.join('.')}: ${rule.text}`,
+				)
+				.join('; ')} is in no codec`,
+		);
+	}
 	return lines.join('\n');
+};
+
+/** The parameters of a row rule: it may read one of the two only. */
+const parametersOf = (code: string): string => {
+	const plain = code.replace(/"(?:[^"\\]|\\.)*"/g, '');
+	const value = `${/\bvalue\b/.test(plain) ? 'value' : '_value'}: unknown`;
+	return /\brow\b/.test(plain) ? `${value}, row: unknown` : value;
+};
+
+/**
+ * The rules that read several fields: each once as a function of the module,
+ * and as checks of the row codecs that hold every field it reads.
+ */
+const printRowRules = (
+	plan: TablePlan,
+): {
+	readonly lines: ReadonlyArray<string>;
+	readonly checked: (code: string, codec: Operation | 'visible') => string;
+} => {
+	const seen = new Map<string, number>();
+	const rules = plan.rules
+		.filter((rule) => rule.place === 'row')
+		.map((rule) => {
+			const path = rule.path.join('.');
+			const count = (seen.get(path) ?? 0) + 1;
+			seen.set(path, count);
+			return { rule, key: count === 1 ? path : `${path} ${count}` };
+		});
+	if (rules.length === 0) return { lines: [], checked: (code) => code };
+	const suppliedIn = (rule: PlannedRule, codec: Operation | 'visible') => {
+		switch (codec) {
+			case 'select':
+				return [];
+			case 'visible':
+				return rule.visible ? [] : undefined;
+			case 'merge':
+				// A Merge holds a part of the row.
+				return undefined;
+			default:
+				return rule.writes[codec];
+		}
+	};
+	return {
+		lines: [
+			'/** The rules that read more than their own field, asked of a whole row. */',
+			'const rules = {',
+			...rules.map(
+				({ rule, key }) =>
+					`\t${propertyKey(key)}: (${parametersOf(rule.code ?? '')}): boolean => ${rule.code},`,
+			),
+			'} as const;',
+			'',
+		],
+		checked: (code, codec) =>
+			withChecks(
+				code,
+				rules.flatMap(({ rule, key }) => {
+					const supplied = suppliedIn(rule, codec);
+					if (supplied === undefined) return [];
+					const filled =
+						supplied.length === 0
+							? ''
+							: `, [${supplied.map((path) => jsonList(path)).join(', ')}]`;
+					return [
+						`SurrealSchema.Rule.row(${jsonList(rule.path)}, ${json(rule.text)}, rules${propertyAccess(key)}${filled})`,
+					];
+				}),
+			),
+	};
 };
 
 /**
@@ -951,11 +1101,19 @@ const printJsonWorld = (
 	relationType: Extract<Table['type'], { kind: 'relation' }> | undefined,
 	/** The named parts of the record id, with their JSON-world schemas. */
 	parts: ReadonlyArray<readonly [string, string]>,
+	checked: (code: string) => string,
 ): string[] => {
-	const { table, scope, options } = input;
+	const { table, scope, options, plan } = input;
 	const pascal = scope.registry.pascal(table.name);
 	const idName = scope.useId(scope.registry.table(table.name));
-	const printer = new TablePrinter(table, scope, options, 'json');
+	const printer = new TablePrinter(
+		table,
+		scope,
+		options,
+		'json',
+		false,
+		plan,
+	);
 	const jsonFields = `${pascal}JsonFields`;
 	const selected = fields
 		.map(
@@ -998,7 +1156,7 @@ const printJsonWorld = (
 		'} as const;',
 		'',
 		`/** A selected \`${table.name}\` row from SurrealDB JSON. Not the default: rows the SDK returned decode with \`${pascal}Row\`. */`,
-		`export const ${pascal}FromJson = ${struct(entries, 0, !table.schemafull, 'json')};`,
+		`export const ${pascal}FromJson = ${checked(struct(entries, 0, !table.schemafull, 'json'))};`,
 		`export type ${pascal}JsonEncoded = typeof ${pascal}FromJson.Encoded;`,
 	];
 };

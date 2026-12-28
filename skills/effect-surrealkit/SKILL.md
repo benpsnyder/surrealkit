@@ -20,6 +20,12 @@ effect-surrealkit --input schema.json --out src/generated/surreal --store app
 effect-surrealkit statements --input queries --out src/generated/statements --schema schema.json --verify
 ```
 
+Generation stops at a field without an exact type (`any`, an open `object`, an
+`array` without an element type), at a rule outside the grammar and at a rule
+the engine never runs. Fix the `.surql` as the error says. Name an entry in
+`exceptions` only when the schema cannot change. `--report` in place of `--out`
+prints what is exact, what only the engine asks and what stops.
+
 ```ts
 import { Effect } from 'effect';
 import * as SurrealSchema from 'effect-surrealkit';

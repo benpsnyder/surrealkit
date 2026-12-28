@@ -1,0 +1,10 @@
+{
+	"store": "app",
+	"exceptions": [
+		{
+			"field": "team.meta",
+			"type": "option<object FLEXIBLE>",
+			"reason": "the example shows what an open object becomes"
+		}
+	]
+}

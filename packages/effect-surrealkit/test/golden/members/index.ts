@@ -4,5 +4,6 @@ export * from "./ids.js";
 export * from "./member.js";
 export * from "./viewer.js";
 export * from "./functions.js";
+export { EngineOnly } from "./_engine-only.js";
 export { manifest } from "./manifest.js";
 export { store } from "./_store.js";
