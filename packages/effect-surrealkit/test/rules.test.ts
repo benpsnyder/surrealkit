@@ -390,14 +390,24 @@ describe('rules', () => {
 		expect(
 			EngineOnly.map(({ table, field, on }) => `${table}.${field} ${on}`),
 		).toEqual([
+			'loan.closed content',
+			'loan.closing.fee create',
 			'loan.digest every write',
 			'loan.owner every write',
 			'loan.revision every write',
 			'loan.shelf_code every write',
-			'loan.slug create',
+			'loan.slug create and content',
+			'parcel.buyer content',
 			// Asked of both writes, once each one holds what the rule reads.
 			'parcel.filled create',
-			'parcel.buyer content',
+			'parcel.grade create and content',
+			'parcel.id create',
+			'parcel.id every write',
+			'parcel.name create and content',
+			'parcel.wrap.text create and content',
+			'sent.in create and content',
+			'sent.note create and content',
+			'sent.out create and content',
 			'shelf.code create and content',
 			'shelf.row create and content',
 		]);

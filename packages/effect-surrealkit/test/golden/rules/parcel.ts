@@ -42,7 +42,7 @@ const rules = {
 	"size.kind": (value: unknown): boolean => SurrealSchema.Rule.inside(value, ["small", "large"]),
 	"size.unit": (value: unknown): boolean => SurrealSchema.Rule.le(SurrealSchema.Rule.len(value), 2),
 	"size.unit 2": (value: unknown): boolean => SurrealSchema.Rule.ne(value, "xx"),
-	"steps.*": (value: unknown, row: unknown): boolean => SurrealSchema.Rule.gt(value, SurrealSchema.Rule.get(row, "least")),
+	"steps.*": (value: unknown, row: unknown): boolean => value === null || SurrealSchema.Rule.gt(value, SurrealSchema.Rule.get(row, "least")),
 	"wrap.text": (value: unknown): boolean => SurrealSchema.Rule.le(SurrealSchema.Rule.len(value), 3),
 } as const;
 

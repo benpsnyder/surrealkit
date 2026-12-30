@@ -94,7 +94,7 @@ export type Ast =
 	| {
 			readonly t: 'if';
 			readonly cond: Ast;
-			readonly then: Ast;
+			readonly yes: Ast;
 			readonly else: Ast;
 	  }
 	/**
@@ -591,13 +591,13 @@ class Parser {
 			return grammar(`\`${word}\``);
 		if (upper === 'IF') {
 			const cond = this.expression();
-			const then = this.block();
+			const yes = this.block();
 			const other: Ast = !this.eat('ELSE')
 				? { t: 'none' }
 				: this.eat('IF')
 					? this.word('IF')
 					: this.block();
-			return { t: 'if', cond, then, else: other };
+			return { t: 'if', cond, yes, else: other };
 		}
 		if (this.eat('(')) {
 			const args: Ast[] = [];
@@ -765,7 +765,7 @@ export const ruleText = (ast: Ast): string => {
 		case 'opaque':
 			return ast.text;
 		case 'if':
-			return `IF ${ruleText(ast.cond)} { ${ruleText(ast.then)} } ELSE { ${ruleText(ast.else)} }`;
+			return `IF ${ruleText(ast.cond)} { ${ruleText(ast.yes)} } ELSE { ${ruleText(ast.else)} }`;
 		case 'bin': {
 			const level = LEVEL[ast.op];
 			// Relations and equality do not chain; `-` groups to the left.
@@ -879,7 +879,7 @@ const childrenOf = (ast: Ast): ReadonlyArray<Ast> => {
 		case 'list':
 			return ast.items;
 		case 'if':
-			return [ast.cond, ast.then, ast.else];
+			return [ast.cond, ast.yes, ast.else];
 		case 'bin':
 			return [ast.l, ast.r];
 		default:
@@ -909,7 +909,7 @@ const mapChildren = (ast: Ast, change: (child: Ast) => Ast): Ast => {
 			return {
 				...ast,
 				cond: change(ast.cond),
-				then: change(ast.then),
+				yes: change(ast.yes),
 				else: change(ast.else),
 			};
 		case 'bin':
@@ -946,7 +946,7 @@ const whenAbsent = (ast: Ast): Constant | undefined => {
 			const cond = whenAbsent(ast.cond);
 			return cond === undefined
 				? undefined
-				: whenAbsent(cond.known ? ast.then : ast.else);
+				: whenAbsent(cond.known ? ast.yes : ast.else);
 		}
 		case 'none':
 			return { known: false, none: true };
@@ -1723,7 +1723,7 @@ class Compiler {
 					return `(${this.truth(ast.l)} || ${this.truth(ast.r)})`;
 				break;
 			case 'if':
-				return `(${this.truth(ast.cond)} ? ${this.truth(ast.then)} : ${this.truth(ast.else)})`;
+				return `(${this.truth(ast.cond)} ? ${this.truth(ast.yes)} : ${this.truth(ast.else)})`;
 			case 'lit':
 				if (ast.type === 'bool') return ast.v;
 				break;
@@ -1863,7 +1863,7 @@ class Compiler {
 				return this.bool(this.truth(ast));
 			case 'if': {
 				const cond = this.truth(ast.cond);
-				const [yes, no] = [this.value(ast.then), this.value(ast.else)];
+				const [yes, no] = [this.value(ast.yes), this.value(ast.else)];
 				return {
 					js: `(${cond} ? ${yes.js} : ${no.js})`,
 					kind: unionOf([yes.kind, no.kind]),

@@ -356,10 +356,13 @@ const poolsOf = (
 					);
 				case 'record': {
 					const table = kind.tables[0] ?? SCRATCH;
-					const keys = of(keyOf(table) ?? { kind: 'string' }, bigint);
-					return keys
-						.slice(0, 24)
-						.map((key) => new RecordId(table, key as never));
+					const keys = of(
+						keyOf(table) ?? { kind: 'string' },
+						bigint,
+					).filter((key) => key !== '');
+					return keys.map(
+						(key) => new RecordId(table, key as never),
+					);
 				}
 				case 'array': {
 					const items = of(kind.item, bigint);
@@ -617,7 +620,8 @@ const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
 /** Refused before the ASSERT: the value is not of the field's type. */
-const NOT_ASKED = /Couldn't coerce value|already exists|Found field/;
+const NOT_ASKED =
+	/Couldn't coerce value|already exists|Found field|not a valid id/;
 
 const engineTakes = (
 	connection: Answering,
@@ -963,12 +967,14 @@ const compareField = (input: {
 				: // The pool of a key of several parts is a sample of them.
 					Array.from({ length: ofId ? 8 : 1 }, () =>
 						pools.of(table.idKey as Kind, bigint(['id'])),
-					).flat();
+					)
+						.flat()
+						.filter((key) => key !== '');
 		const same = (pool: ReadonlyArray<unknown>, value: unknown): boolean =>
 			pool.some((other) => typeof other === typeof value);
 
 		const count =
-			others.length === 0 && !readsId
+			!ofId && others.length === 0 && !readsId
 				? values.length
 				: Math.max(
 						input.cases,
