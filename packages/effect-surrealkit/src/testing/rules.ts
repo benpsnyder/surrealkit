@@ -360,9 +360,7 @@ const poolsOf = (
 						keyOf(table) ?? { kind: 'string' },
 						bigint,
 					).filter((key) => key !== '');
-					return keys.map(
-						(key) => new RecordId(table, key as never),
-					);
+					return keys.map((key) => new RecordId(table, key as never));
 				}
 				case 'array': {
 					const items = of(kind.item, bigint);
