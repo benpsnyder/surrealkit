@@ -15,12 +15,14 @@ import { parseArgs } from 'node:util';
 import { Effect } from 'effect';
 
 import { generate } from '../emitter/generate.js';
+import { formatReport, report } from '../emitter/report.js';
 import { EMITTER_VERSION } from '../emitter/version.js';
 import { apply, compareWith, problemsOf } from './files.js';
 import { type CliIo, UsageError } from './io.js';
 import { STATEMENTS_MARK, STATEMENTS_USAGE, statements } from './statements.js';
 
 export const USAGE = `Usage: effect-surrealkit --out <dir> [options] [< schema.json]
+       effect-surrealkit --report [options] [< schema.json]
        effect-surrealkit statements --input <dir> --out <dir> [options]
 
 Generates Effect v4 modules from a SurrealKit schema document v2, or typed
@@ -30,7 +32,8 @@ Options:
   --input <file>             Read the schema document from a file (default: stdin)
   --out <dir>                Output directory (required)
   --config <file>            Emitter options as JSON: store, int, datetime, patch, layer,
-                             pipeable, importExtension, acknowledge, fields, names
+                             pipeable, importExtension, acknowledge, fields, names,
+                             exceptions
   --store <name>             Logical store name, used in record-id brands
   --int <profile>            safe-number (default) | bigint
   --datetime <profile>       sdk (default) | effect-datetime
@@ -41,13 +44,15 @@ Options:
                              generated modules; .ts loads under Node type stripping
   --acknowledge <code=why>   Proceed past an error diagnostic code (repeatable)
   --check                    Write nothing; exit 1 if the output is not up to date
+  --report                   Write nothing; print the fields without an exact type, and
+                             which rules the codecs ask and which only the engine does
   --help                     Show this help
   --version                  Show the emitter version
 
 As a SurrealKit external emitter ([typegen.emit.<name>], which sets
 SURREALKIT_EMIT_PROTOCOL=1), it reads the document on stdin and prints the
 protocol 1 reply on stdout instead of writing files; SurrealKit writes them,
-so --out, --input and --check are refused there. The project's
+so --out, --input, --check and --report are refused there. The project's
 [typegen] acknowledge (SURREALKIT_EMIT_ACKNOWLEDGE) counts as --acknowledge:
 
   [typegen.emit.effect]
@@ -178,6 +183,7 @@ const execute = async (
 			'import-extension': { type: 'string' },
 			acknowledge: { type: 'string', multiple: true },
 			check: { type: 'boolean' },
+			report: { type: 'boolean' },
 			help: { type: 'boolean' },
 			version: { type: 'boolean' },
 		},
@@ -200,13 +206,13 @@ const execute = async (
 			);
 			return 1;
 		}
-		for (const flag of ['out', 'input', 'check'] as const) {
+		for (const flag of ['out', 'input', 'check', 'report'] as const) {
 			if (values[flag] !== undefined)
 				throw new UsageError(
 					`--${flag} is not allowed when SurrealKit runs the emitter (SURREALKIT_EMIT_PROTOCOL is set): SurrealKit reads the document, writes the files and checks them`,
 				);
 		}
-	} else if (values.out === undefined)
+	} else if (values.out === undefined && values.report !== true)
 		throw new UsageError('--out <dir> is required');
 
 	const options = await readOptions(
@@ -221,6 +227,17 @@ const execute = async (
 			? await io.stdin()
 			: await readFile(resolve(io.cwd, values.input), 'utf8');
 	const document = parseJson(source, values.input ?? 'stdin');
+	if (values.report === true) {
+		const reported = await Effect.runPromise(
+			Effect.result(report(document, options)),
+		);
+		if (reported._tag === 'Failure') {
+			io.stderr(`effect-surrealkit: ${reported.failure.message}\n`);
+			return 1;
+		}
+		io.stdout(formatReport(reported.success));
+		return 0;
+	}
 	const result = await Effect.runPromise(
 		Effect.result(
 			generate(document, options, {

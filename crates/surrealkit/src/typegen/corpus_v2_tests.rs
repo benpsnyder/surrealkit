@@ -697,6 +697,53 @@ async fn access_authenticate_changes_the_semantic_digest() {
 	assert_ne!(digests[0], digests[1]);
 }
 
+/// The engine enforces an `ASSERT` on `DEFINE FIELD id` when it creates a record, and does not
+/// ask it again on an update. Both readers keep it as `idAssert`, changing it changes the
+/// digest, and only the clauses the document has no place for are reported as ignored.
+#[tokio::test]
+async fn the_assert_of_an_id_field_is_kept() {
+	use super::introspect_v2::{capture, query_json};
+	let db = crate::test_db::fresh("typegen_id_assert").await;
+	let define = |rule: &str, more: &str| {
+		format!(
+			"DEFINE TABLE OVERWRITE t SCHEMAFULL; \
+			 DEFINE FIELD OVERWRITE id ON t TYPE string ASSERT record::id($value) != {rule}{more}; \
+			 DEFINE FIELD OVERWRITE a ON t TYPE string;"
+		)
+	};
+	let documents = |sql: String| {
+		let db = db.clone();
+		async move {
+			db.query(sql).await.and_then(|r| r.check()).expect("the schema");
+			let snapshot = capture(&db).await.expect("capture");
+			(
+				assemble(&snapshot, introspect_origin()).expect("structure"),
+				assemble_from_info(&snapshot).expect("info"),
+			)
+		}
+	};
+	let ignored = |doc: &super::document::SchemaDocument| {
+		doc.diagnostics.iter().any(|d| d.code == "field-id-clauses-ignored")
+	};
+	let (structured, fallback) = documents(define("$this.a", "")).await;
+	for doc in [&structured, &fallback] {
+		let rule = doc.tables[0].id_assert.as_ref().map(|rule| rule.expr.as_str());
+		assert_eq!(rule, Some("record::id($value) != $this.a"));
+		assert!(!ignored(doc), "{:?}", doc.diagnostics);
+	}
+	assert_eq!(semantic(&fallback), semantic(&structured));
+
+	assert!(query_json(&db, "CREATE t:x SET a = 'x';").await.is_err(), "asked at CREATE");
+	query_json(&db, "CREATE t:x SET a = 'y';").await.expect("another value");
+	query_json(&db, "UPDATE t:x SET a = 'x';").await.expect("not asked again");
+
+	let (other, _) = documents(define("'x'", "")).await;
+	assert_ne!(semantic(&other), semantic(&structured));
+	let (commented, _) = documents(define("'x'", " COMMENT 'key'")).await;
+	assert!(ignored(&commented), "a comment has no place in the document");
+	assert!(commented.tables[0].id_assert.is_some());
+}
+
 /// What the generator relies on from SurrealDB 4.0 for a record id that names its parts
 /// (`DEFINE FIELD id ON reading TYPE [city: string, at: datetime]`), on a live engine:
 ///

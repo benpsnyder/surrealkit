@@ -66,6 +66,13 @@ export {
 	expectRollback,
 	OperationExpectationError,
 } from './operation.js';
+export {
+	type CompareRulesInput,
+	compareRules,
+	type Disagreement,
+	type RuleComparison,
+	ruleProblems,
+} from './rules.js';
 export { conflictingSession } from './session.js';
 export {
 	StatementVerificationError,

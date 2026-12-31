@@ -31,7 +31,7 @@ export const PersonFields = {
 	notes: Schema.Unknown,
 	"odd.name": SurrealSchema.String,
 	org: OrgId,
-	pattern: SurrealSchema.String,
+	pattern: SurrealSchema.String.check(SurrealSchema.Rule.field("pattern", "$value = NONE OR $value = /^[a-z]+$/", (value) => SurrealSchema.Rule.like(value, /^[a-z]+$/u))),
 	phones: Schema.Array(Schema.Struct({
 		kind: Schema.Literals(["home", "mobile", "work"]),
 		number: SurrealSchema.String,
@@ -40,7 +40,7 @@ export const PersonFields = {
 	referenced_by: Schema.Unknown,
 	role: Schema.Literals(["admin", "member", "owner"]),
 	score: SurrealSchema.Float.check(Schema.isGreaterThan(0), Schema.isLessThan(100)),
-	session_ttl: SurrealSchema.Duration,
+	session_ttl: SurrealSchema.Duration.check(SurrealSchema.Rule.field("session_ttl", "$value >= 1m", (value) => SurrealSchema.Rule.ge(value, SurrealSchema.Rule.duration("1m"))), SurrealSchema.Rule.field("session_ttl", "$value <= 1d", (value) => SurrealSchema.Rule.le(value, SurrealSchema.Rule.duration("1d")))),
 	shout: SurrealSchema.String,
 	slug: SurrealSchema.String,
 	ssn: SurrealSchema.String,
@@ -401,7 +401,7 @@ export const PersonJsonFields = {
 	notes: Schema.Unknown,
 	"odd.name": SurrealSchema.String,
 	org: SurrealSchema.RecordIdFromJsonAs(OrgId),
-	pattern: SurrealSchema.String,
+	pattern: SurrealSchema.String.check(SurrealSchema.Rule.field("pattern", "$value = NONE OR $value = /^[a-z]+$/", (value) => SurrealSchema.Rule.like(value, /^[a-z]+$/u))),
 	phones: Schema.Array(Schema.Struct({
 		kind: Schema.Literals(["home", "mobile", "work"]),
 		number: SurrealSchema.String,
@@ -413,7 +413,7 @@ export const PersonJsonFields = {
 	referenced_by: Schema.Unknown,
 	role: Schema.Literals(["admin", "member", "owner"]),
 	score: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThan(100)),
-	session_ttl: SurrealSchema.DurationFromJson,
+	session_ttl: SurrealSchema.DurationFromJson.check(SurrealSchema.Rule.field("session_ttl", "$value >= 1m", (value) => SurrealSchema.Rule.ge(value, SurrealSchema.Rule.duration("1m"))), SurrealSchema.Rule.field("session_ttl", "$value <= 1d", (value) => SurrealSchema.Rule.le(value, SurrealSchema.Rule.duration("1d")))),
 	settings: Schema.Struct({
 		notify: Schema.Struct({
 			email: Schema.Boolean,

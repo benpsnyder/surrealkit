@@ -8,6 +8,9 @@ test/interactive-engine.test.ts > interactive transactions on a disposable engin
 test/interactive-engine.test.ts > interactive transactions on a disposable engine > keeps writes private until commit and discards a cancelled body
 test/interactive-engine.test.ts > interactive transactions on a disposable engine > maps the SDK transaction’s slot responses with server timing
 test/interactive-engine.test.ts > interactive transactions on a disposable engine > replays from a fresh snapshot after a commit conflict and persists only one body write
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > agree on every rule, those of the named types too
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > refuse the same rows
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > writes and reads a row at the limits of every kind
 test/live-engine.test.ts > embedded 4.0.1 still delivers notifications with {"capabilities":false}
 test/live-engine.test.ts > embedded 4.0.1 still delivers notifications with {"capabilities":{"scripting":false,"network_targets":false,"live_query_notifications":false}}
 test/live-engine.test.ts > live query engine behavior > closes a stream with a typed disconnected error when its connection is lost

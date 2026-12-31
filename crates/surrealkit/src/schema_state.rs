@@ -3135,11 +3135,16 @@ mod tests {
 				hash: "h".to_string(),
 				sql: sql.clone(),
 			};
-			let (entities, _) = parse_schema_statements(&file, true)
+			let (mut entities, _) = parse_schema_statements(&file, true)
 				.unwrap_or_else(|err| panic!("{path} no longer parses: {err:#}"));
+			// The old splitter had no DEFINE TYPE (SurrealDB 4.0), so no state it
+			// wrote holds one that could read as removed.
+			let old = legacy::entities(&sql);
+			assert!(old.iter().all(|entity| entity.key().kind != EntityKind::Type));
+			entities.retain(|entity| entity.key().kind != EntityKind::Type);
 			assert_eq!(
 				keys_and_hashes(&entities),
-				keys_and_hashes(&legacy::entities(&sql)),
+				keys_and_hashes(&old),
 				"entity keys or hashes changed for {path}"
 			);
 		}

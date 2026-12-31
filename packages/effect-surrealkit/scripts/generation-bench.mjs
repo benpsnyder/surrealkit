@@ -17,21 +17,31 @@ const inputs = [
 		'test/fixtures/members/members.v2.json',
 		'viewer.ts',
 		7,
+		[],
 		'fe2bf631190082c65ede3790b3dea0660b8a9e07ce30c2d281a73ba5780377e2',
 	],
 	[
 		'test/fixtures/scripts/schema.v2.json',
 		'account.ts',
 		11,
+		[],
 		'fa3837f0fcb0873cc441208e7f458f41f7727b8d366e37119f729611c0810dbc',
 	],
 	[
 		'../../crates/surrealkit/tests/fixtures/typegen_corpus/compiled/corpus.v2.json',
 		'reading.ts',
 		34,
+		// Rules rc.8 left to the engine without a word are checks now.
+		['person.ts', 'purchase.ts'],
 		'de0b2b9115a1ae60af3efe759d1b8635708ff239e367c5cce1dd95a013240bcf',
 	],
 ];
+/** The fields and rules of the corpus that rc.8 let through in silence. */
+const config = {
+	exceptions: JSON.parse(
+		fs.readFileSync('test/fixtures/exceptions.json', 'utf8'),
+	).corpus,
+};
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const text = (path) => fs.readFileSync(path, 'utf8');
 const version = (name) =>
@@ -54,7 +64,18 @@ function snapshot(out, side) {
 	const rows = [];
 	for (const file of fs.readdirSync(out).sort()) {
 		const bytes = fs.readFileSync(join(out, file));
-		if (side === 1) rows.push([file, sha(bytes)]);
+		if (side === 1)
+			rows.push([
+				file,
+				sha(
+					bytes
+						.toString()
+						.replace(
+							'export { EngineOnly } from "./_engine-only.js";\n',
+							'',
+						),
+				),
+			]);
 		else if (file !== 'manifest.ts') {
 			// Only optional Create fields changed their codec in rc.9.
 			const normalized = bytes
@@ -114,14 +135,16 @@ function summarize(input, step, pairs) {
 	}
 }
 
-function compare(tmp, [input, edit, files, hash]) {
+function compare(tmp, [input, edit, before, changed, hash]) {
 	assert.equal(sha(fs.readFileSync(input)), hash);
 	const samples = { cold: [], check: [], repair: [] };
-	let expected;
+	const expected = [];
 	// One counting pass, then six alternating AB/BA pairs.
 	for (let pair = -1; pair < 6; pair++) {
 		for (const side of pair % 2 === 1 ? [1, 0] : [0, 1]) {
-			const out = join(tmp, `out-${files}-${pair}-${side}`);
+			// `_engine-only.ts` is new since rc.8.
+			const files = before + side;
+			const out = join(tmp, `out-${before}-${pair}-${side}`);
 			const cli = join(tmp, `${side}.mjs`);
 			const args = [
 				cli,
@@ -132,11 +155,13 @@ function compare(tmp, [input, edit, files, hash]) {
 				'--out',
 				out,
 			];
-			if (files === 34)
+			if (before === 34) {
 				args.push(
 					'--acknowledge',
 					'object-without-fields=The corpus deliberately contains an empty object on kinds.',
 				);
+				if (side === 1) args.push('--config', join(tmp, 'emit.json'));
+			}
 			for (const [step, pairs] of Object.entries(samples)) {
 				if (step === 'repair')
 					fs.appendFileSync(join(out, edit), '// stale\n');
@@ -166,12 +191,19 @@ function compare(tmp, [input, edit, files, hash]) {
 					);
 				}
 				const actual = snapshot(out, side);
-				expected ??= actual;
+				expected[side] ??= actual;
 				assert.equal(actual.length, files);
-				assert.deepEqual(actual, expected);
+				assert.deepEqual(actual, expected[side]);
 			}
 		}
 	}
+	const old = new Map(expected[0]);
+	assert.deepEqual(
+		expected[1]
+			.filter(([file, hash]) => old.get(file) !== hash)
+			.map(([f]) => f),
+		['_engine-only.ts', ...changed],
+	);
 	for (const [step, pairs] of Object.entries(samples))
 		summarize(input, step, pairs);
 }
@@ -189,6 +221,7 @@ function benchmark(tmp) {
 	fs.symlinkSync(resolve('node_modules'), join(tmp, 'node_modules'), 'dir');
 	fs.writeFileSync(join(tmp, '0.mjs'), baseline);
 	fs.writeFileSync(join(tmp, '1.mjs'), current);
+	fs.writeFileSync(join(tmp, 'emit.json'), JSON.stringify(config));
 	for (const input of inputs) compare(tmp, input);
 }
 if (import.meta.filename !== process.argv[1]) instrument();

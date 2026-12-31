@@ -7,7 +7,7 @@
  * matrix, together with the shared field schemas and each field's presence
  * per operation, so refinements can rebuild every variant consistently.
  */
-import { Schema } from 'effect';
+import { Schema, type SchemaAST } from 'effect';
 import { createKey } from './row.js';
 
 /** An operation with its own generated schema. */
@@ -321,6 +321,17 @@ const isStructWithRest = (
 ): row is Extract<RowSchema, { readonly records: unknown }> =>
 	'records' in row && 'schema' in row;
 
+const withRules = (
+	row: RowSchema,
+	checks: readonly [SchemaAST.Check<never>, ...SchemaAST.Check<never>[]],
+): RowSchema =>
+	(row as Schema.Struct<Schema.Struct.Fields>).check(
+		...(checks as unknown as readonly [
+			SchemaAST.Check<object>,
+			...SchemaAST.Check<object>[],
+		]),
+	) as unknown as RowSchema;
+
 const replaceInRow = (
 	row: RowSchema,
 	operation: Operation | 'visible',
@@ -356,9 +367,14 @@ const replaceInRow = (
 					: withPresence(replacement, fieldPresence);
 	}
 	const rebuilt = Schema.Struct(fields);
-	return isStructWithRest(row)
+	const replaced: RowSchema = isStructWithRest(row)
 		? Schema.StructWithRest(rebuilt, row.records)
 		: rebuilt;
+	// The rules of the row stay: they are asked of the new row as of the old.
+	const [first, ...rest] = row.ast.checks ?? [];
+	return first === undefined
+		? replaced
+		: withRules(replaced, [first, ...rest]);
 };
 
 const operations: ReadonlyArray<Operation | 'visible'> = [

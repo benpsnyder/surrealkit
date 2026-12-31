@@ -1,6 +1,9 @@
 # The tests skipped on the remote-3.3 lane. Written by
 # `UPDATE_SKIPS=1 npm run test:skips`; see scripts/skips.mjs.
 test/interactive-engine.test.ts > interactive transactions over HTTP > returns StatementUnsupported without invoking the body
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > agree on every rule, those of the named types too
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > refuse the same rows
+test/kinds-engine.test.ts > kinds of 4.0, engine and codec > writes and reads a row at the limits of every kind
 test/live-engine.test.ts > embedded 4.0.1 still delivers notifications with {"capabilities":false}
 test/live-engine.test.ts > embedded 4.0.1 still delivers notifications with {"capabilities":{"scripting":false,"network_targets":false,"live_query_notifications":false}}
 test/live-engine.test.ts > refuses HTTP live queries without leaving a server registration

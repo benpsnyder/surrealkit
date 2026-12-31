@@ -11,7 +11,7 @@ export { PurchaseId } from "./ids.js";
 export const PurchaseFields = {
 	buyer: PersonId,
 	number: SurrealSchema.Int,
-	total: SurrealSchema.Decimal,
+	total: SurrealSchema.Decimal.check(SurrealSchema.Rule.field("total", "$value >= 0dec", (value) => SurrealSchema.Rule.ge(value, SurrealSchema.Rule.decimal("0")))),
 } as const;
 
 /** A stored `purchase` row as a privileged reader selects it (all fields). */
@@ -92,7 +92,7 @@ export const PurchaseTable = SurrealSchema.table({
 export const PurchaseJsonFields = {
 	buyer: SurrealSchema.RecordIdFromJsonAs(PersonId),
 	number: SurrealSchema.Int,
-	total: SurrealSchema.DecimalFromJson,
+	total: SurrealSchema.DecimalFromJson.check(SurrealSchema.Rule.field("total", "$value >= 0dec", (value) => SurrealSchema.Rule.ge(value, SurrealSchema.Rule.decimal("0")))),
 } as const;
 
 /** A selected `purchase` row from SurrealDB JSON. Not the default: rows the SDK returned decode with `PurchaseRow`. */

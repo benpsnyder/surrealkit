@@ -54,6 +54,16 @@ const PrimitiveKindName = Schema.Literals([
 	'range',
 	'function',
 	'object',
+	// SurrealDB 4.0.
+	'date',
+	'i8',
+	'i16',
+	'i32',
+	'u8',
+	'u16',
+	'u32',
+	'u64',
+	'f32',
 ]);
 export type PrimitiveKindName = typeof PrimitiveKindName.Type;
 
@@ -84,6 +94,8 @@ export interface LiteralKind {
 
 export type Kind =
 	| { readonly kind: PrimitiveKindName }
+	/** A type of the database (`DEFINE TYPE`), one of the document's `types`. */
+	| { readonly kind: 'named'; readonly name: string }
 	| { readonly kind: 'record'; readonly tables: ReadonlyArray<string> }
 	| { readonly kind: 'table'; readonly tables: ReadonlyArray<string> }
 	| { readonly kind: 'file'; readonly buckets: ReadonlyArray<string> }
@@ -124,6 +136,7 @@ const LiteralKindSchema = Schema.Struct({
 
 export const KindSchema: Schema.Codec<Kind> = Schema.Union([
 	Schema.Struct({ kind: PrimitiveKindName }),
+	Schema.Struct({ kind: Schema.Literal('named'), name: Name }),
 	Schema.Struct({ kind: Schema.Literal('record'), tables: Names }),
 	Schema.Struct({ kind: Schema.Literal('table'), tables: Names }),
 	Schema.Struct({ kind: Schema.Literal('file'), buckets: Names }),
@@ -189,6 +202,17 @@ export const Refinement = Schema.Union([
 	Schema.Struct({ type: Schema.Literal('email') }),
 ]);
 export type Refinement = typeof Refinement.Type;
+
+export const TypeDef = Schema.Struct({
+	name: Name,
+	kind: KindSchema,
+	optional: Schema.Boolean,
+	default: Schema.optionalKey(Expr),
+	asserts: Schema.Array(Expr),
+	permissions: Permission,
+	comment: Schema.optionalKey(Schema.String),
+});
+export type TypeDef = typeof TypeDef.Type;
 
 export const Field = Schema.Struct({
 	path: Path,
@@ -310,6 +334,11 @@ export const Table = Schema.Struct({
 			Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)),
 		).check(Schema.isMinLength(1)),
 	),
+	/**
+	 * The ASSERT of `DEFINE FIELD id`, over the record id. The engine asks it
+	 * when it creates a record, and not again on an update.
+	 */
+	idAssert: Schema.optionalKey(Schema.Struct({ expr: Expr })),
 	comment: Schema.optionalKey(Schema.String),
 	fields: Schema.Array(Field),
 	indexes: Schema.Array(Index),
@@ -531,6 +560,10 @@ export const SchemaDocument = Schema.Struct({
 			comment: Schema.optionalKey(Schema.String),
 		}),
 	),
+	/** The named types (`DEFINE TYPE`); absent when there are none. */
+	types: Schema.optionalKey(
+		Schema.Array(TypeDef).check(Schema.isMinLength(1)),
+	),
 	diagnostics: Schema.Array(Diagnostic),
 });
 export type SchemaDocument = typeof SchemaDocument.Type;
@@ -664,10 +697,74 @@ export const kindText = (kind: Kind): string => {
 			return kind.variants.map(kindText).join(' | ');
 		case 'unknown':
 			return kind.source;
+		case 'named':
+			return kind.name;
 		default:
 			return kind.kind;
 	}
 };
+
+/** The names of the types a kind uses, at any depth, not through a type. */
+export const namedIn = (kind: Kind): ReadonlyArray<string> => {
+	switch (kind.kind) {
+		case 'named':
+			return [kind.name];
+		case 'array':
+		case 'set':
+		case 'option':
+			return namedIn(kind.item);
+		case 'tuple':
+			return kind.items.flatMap(namedIn);
+		case 'union':
+			return kind.variants.flatMap(namedIn);
+		case 'objectLiteral':
+			return kind.fields.flatMap((field) => namedIn(field.kind));
+		default:
+			return [];
+	}
+};
+
+/** A kind with the kind of every named type in its place. */
+export const expandKind = (
+	kind: Kind,
+	types: ReadonlyMap<string, TypeDef>,
+): Kind => {
+	const expand = (inner: Kind): Kind => expandKind(inner, types);
+	switch (kind.kind) {
+		case 'named': {
+			const type = types.get(kind.name);
+			if (type === undefined)
+				return { kind: 'unknown', source: kind.name };
+			return type.optional
+				? { kind: 'option', item: expand(type.kind) }
+				: expand(type.kind);
+		}
+		case 'array':
+		case 'set':
+		case 'option':
+			return { ...kind, item: expand(kind.item) };
+		case 'tuple':
+			return { ...kind, items: kind.items.map(expand) };
+		case 'union':
+			return { ...kind, variants: kind.variants.map(expand) };
+		case 'objectLiteral':
+			return {
+				...kind,
+				fields: kind.fields.map((field) => ({
+					...field,
+					kind: expand(field.kind),
+				})),
+			};
+		default:
+			return kind;
+	}
+};
+
+/** The types of a document by name. */
+export const typesOf = (
+	document: SchemaDocument,
+): ReadonlyMap<string, TypeDef> =>
+	new Map((document.types ?? []).map((type) => [type.name, type]));
 
 /**
  * The kind text of a value whose kind is `kind` and that the document
@@ -861,6 +958,20 @@ export const decodeDocument = (
 					? []
 					: [`table \`${table.name}\` ${problem}`];
 			});
+			const types = typesOf(document);
+			const kinds = [
+				...(document.types ?? []).map(({ kind }) => kind),
+				...document.tables.flatMap(({ fields }) =>
+					fields.flatMap(({ kind }) => kind ?? []),
+				),
+				...document.functions.flatMap(({ args, returns }) => [
+					...args.map(({ kind }) => kind),
+					...(returns === undefined ? [] : [returns]),
+				]),
+			];
+			for (const name of new Set(kinds.flatMap(namedIn)))
+				if (!types.has(name))
+					problems.push(`type \`${name}\` is used and not defined`);
 			return problems.length === 0
 				? Effect.succeed(document)
 				: Effect.fail(

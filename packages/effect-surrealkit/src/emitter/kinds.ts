@@ -202,6 +202,13 @@ const printJsonKind = (
 			return ctx.profile.int === 'bigint'
 				? 'SurrealSchema.Int64FromJson'
 				: undefined;
+		case 'u64':
+		case 'f32':
+			return `SurrealSchema.${kind.kind.toUpperCase()}FromJson`;
+		case 'date':
+			return 'SurrealSchema.PlainDateFromJson';
+		case 'named':
+			return ctx.scope.useType(kind.name, true);
 		case 'decimal':
 			return 'SurrealSchema.DecimalFromJson';
 		case 'number':
@@ -316,6 +323,19 @@ export const printKind = (
 		case 'regex':
 		case 'function':
 			return unsupported(kind.kind, ctx);
+		case 'date':
+			return 'SurrealSchema.PlainDate';
+		case 'i8':
+		case 'i16':
+		case 'i32':
+		case 'u8':
+		case 'u16':
+		case 'u32':
+		case 'u64':
+		case 'f32':
+			return `SurrealSchema.${kind.kind.toUpperCase()}`;
+		case 'named':
+			return ctx.scope.useType(kind.name, false);
 		case 'object':
 			return (
 				hooks.object ??
@@ -413,7 +433,7 @@ const literalsMatchKind = (
 	return type !== undefined && values.every((value) => value.type === type);
 };
 
-const numberCheck = (
+export const numberCheck = (
 	bound: { readonly value: string; readonly inclusive: boolean },
 	side: 'min' | 'max',
 	bigint: boolean,
@@ -445,6 +465,45 @@ const numberCheck = (
 		: `Schema.isLessThan(${value})`;
 };
 
+/**
+ * Whether {@link applyRefinements} prints a recognised refinement as checks
+ * that answer as the engine does. The rest goes through the rule grammar.
+ */
+export const refinementApplies = (
+	refinement: Refinement,
+	kind: Kind | undefined,
+	ctx: PrintContext,
+): boolean => {
+	if (kind === undefined) return false;
+	switch (refinement.type) {
+		case 'literals':
+			return literalsMatchKind(refinement.values, kind);
+		case 'range': {
+			if (refinement.valueKind !== kind.kind) return false;
+			// Effect's range checks take a number; a decimal is an object.
+			if (kind.kind !== 'int' && kind.kind !== 'float') return false;
+			const bigint = kind.kind === 'int' && ctx.profile.int === 'bigint';
+			// NaN is the greatest number. Effect's checks refuse it below a
+			// minimum and let it past a maximum, so only the two together
+			// answer as the engine does.
+			if (
+				kind.kind === 'float' &&
+				(refinement.min === undefined || refinement.max === undefined)
+			)
+				return false;
+			return (['min', 'max'] as const).every(
+				(side) =>
+					refinement[side] === undefined ||
+					numberCheck(refinement[side], side, bigint) !== undefined,
+			);
+		}
+		case 'length':
+			return refinement.target === kind.kind;
+		case 'email':
+			return false;
+	}
+};
+
 const lengthChecks = (
 	refinement: Extract<Refinement, { type: 'length' }>,
 	strings: boolean,
@@ -463,8 +522,8 @@ const lengthChecks = (
 /**
  * Applies the recognised assertion refinements a client can check exactly:
  * literal membership (narrowing the type), int/float ranges, and string
- * (Unicode code point) and array lengths. Decimal and duration ranges and
- * `string::is_email` stay server-side: they have no exact client equivalent.
+ * (Unicode code point) and array lengths. {@link refinementApplies} says
+ * which; the others are planned with the rules (rules.ts).
  */
 export const applyRefinements = (
 	printed: string,
@@ -476,19 +535,14 @@ export const applyRefinements = (
 	let base = printed;
 	const checks: string[] = [];
 	for (const refinement of refinements) {
+		if (!refinementApplies(refinement, kind, ctx)) continue;
 		switch (refinement.type) {
 			case 'literals':
-				if (literalsMatchKind(refinement.values, kind)) {
-					base = printLiterals(refinement.values, ctx);
-				}
+				base = printLiterals(refinement.values, ctx);
 				break;
 			case 'range': {
 				const bigint =
 					kind.kind === 'int' && ctx.profile.int === 'bigint';
-				const applies =
-					(refinement.valueKind === 'int' && kind.kind === 'int') ||
-					(refinement.valueKind === 'float' && kind.kind === 'float');
-				if (!applies) break;
 				for (const side of ['min', 'max'] as const) {
 					const bound = refinement[side];
 					if (bound === undefined) continue;
@@ -498,14 +552,9 @@ export const applyRefinements = (
 				break;
 			}
 			case 'length':
-				if (refinement.target === 'string' && kind.kind === 'string') {
-					checks.push(...lengthChecks(refinement, true));
-				} else if (
-					refinement.target === 'array' &&
-					kind.kind === 'array'
-				) {
-					checks.push(...lengthChecks(refinement, false));
-				}
+				checks.push(
+					...lengthChecks(refinement, refinement.target === 'string'),
+				);
 				break;
 			case 'email':
 				break;

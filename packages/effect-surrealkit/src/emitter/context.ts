@@ -31,6 +31,11 @@ export class IdRegistry {
 		return this.overrides[table] ?? pascalCase(table);
 	}
 
+	/** The schema name of a named type (`line_text` → `LineText`). */
+	type(name: string): string {
+		return this.overrides[`type::${name}`] ?? pascalCase(name);
+	}
+
 	/** Module file name of a table, without `.ts` (`member_of` → `member-of`). */
 	file(table: string): string {
 		const override = this.overrides[table];
@@ -107,6 +112,8 @@ export const compare = (a: string, b: string): number => {
 /** Collects the identifiers a module imports and the warnings it raises. */
 export class ModuleScope {
 	readonly ids = new Set<string>();
+	/** The schemas of named types it uses, from `_types.ts`. */
+	readonly types = new Set<string>();
 
 	constructor(
 		readonly registry: IdRegistry,
@@ -115,6 +122,12 @@ export class ModuleScope {
 
 	useId(name: string): string {
 		this.ids.add(name);
+		return name;
+	}
+
+	useType(type: string, json: boolean): string {
+		const name = `${this.registry.type(type)}${json ? 'FromJson' : ''}`;
+		this.types.add(name);
 		return name;
 	}
 }

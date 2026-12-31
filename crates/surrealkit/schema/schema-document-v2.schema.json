@@ -41,6 +41,12 @@
 		"modules": { "type": "array", "items": { "$ref": "#/$defs/module" } },
 		"configs": { "type": "array", "items": { "$ref": "#/$defs/config" } },
 		"users": { "type": "array", "items": { "$ref": "#/$defs/user" } },
+		"types": {
+			"description": "The named types (`DEFINE TYPE`, SurrealDB 4.0), sorted by name. Absent = none.",
+			"type": "array",
+			"minItems": 1,
+			"items": { "$ref": "#/$defs/typeDef" }
+		},
 		"diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } }
 	},
 	"$defs": {
@@ -178,6 +184,7 @@
 				{ "$ref": "#/$defs/kindLiteral" },
 				{ "$ref": "#/$defs/kindOption" },
 				{ "$ref": "#/$defs/kindUnion" },
+				{ "$ref": "#/$defs/kindNamed" },
 				{ "$ref": "#/$defs/kindUnknown" }
 			]
 		},
@@ -204,9 +211,28 @@
 						"regex",
 						"range",
 						"function",
-						"object"
+						"object",
+						"date",
+						"i8",
+						"i16",
+						"i32",
+						"u8",
+						"u16",
+						"u32",
+						"u64",
+						"f32"
 					]
 				}
+			}
+		},
+		"kindNamed": {
+			"description": "A type of the database, one of `types`.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["kind", "name"],
+			"properties": {
+				"kind": { "const": "named" },
+				"name": { "$ref": "#/$defs/name" }
 			}
 		},
 		"kindRecord": {
@@ -412,6 +438,13 @@
 					"minItems": 1,
 					"uniqueItems": true,
 					"items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+				},
+				"idAssert": {
+					"description": "The ASSERT of `DEFINE FIELD id`; `$value` is the record id. The engine asks it when it creates a record, and not again on an update.",
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["expr"],
+					"properties": { "expr": { "$ref": "#/$defs/expr" } }
 				},
 				"comment": { "type": "string" },
 				"fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
@@ -797,6 +830,25 @@
 					}
 				}
 			]
+		},
+		"typeDef": {
+			"description": "A named type (`DEFINE TYPE`).",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["name", "kind", "optional", "asserts", "permissions"],
+			"properties": {
+				"name": { "$ref": "#/$defs/name" },
+				"kind": { "$ref": "#/$defs/kind" },
+				"optional": { "description": "The kind admits NONE.", "type": "boolean" },
+				"default": { "$ref": "#/$defs/expr" },
+				"asserts": {
+					"description": "In the order they are defined; each must hold.",
+					"type": "array",
+					"items": { "$ref": "#/$defs/expr" }
+				},
+				"permissions": { "$ref": "#/$defs/permission" },
+				"comment": { "type": "string" }
+			}
 		},
 		"user": {
 			"description": "Database user metadata. Password hashes and SCRAM material are never present.",

@@ -25,7 +25,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::build_v2::{RawField, RawFunction, RawIndex, RawKeyComponent, RawSchema, RawTable};
+use super::build_v2::{
+	RawField, RawFunction, RawIndex, RawKeyComponent, RawSchema, RawTable, RawType,
+};
 use super::define::parse_field;
 use super::diagnostics::{Diagnostic, Severity, codes};
 use super::document::{
@@ -467,15 +469,38 @@ pub(super) fn read(adapter: Adapter, input: &StructureInput<'_>) -> RawSchema {
 			});
 		}
 	}
-	for category in ["models", "types"] {
-		for m in r.array(db, category, "db", None).to_vec() {
-			r.diagnostics.push(Diagnostic::new(
-				Severity::Warning,
-				codes::DEFINITION_UNSUPPORTED,
-				m.to_string(),
-				format!("INFO FOR DB category `{category}` is not part of schema document v2"),
-			));
+	for t in r.array(db, "types", "db", None).to_vec() {
+		// `labels` repeats the names of a union of strings.
+		if let Some(map) = r.object(
+			&t,
+			"type",
+			&["name", "kind", "default", "asserts", "permissions", "comment"],
+			&["labels"],
+			None,
+		) {
+			let mut asserts = Vec::new();
+			for a in r.array(map, "asserts", "type", None).to_vec() {
+				if let Some(a) = r.object(&a, "type.assert", &["check"], &[], None) {
+					asserts.push(r.string(a, "check", "type.assert", None).unwrap_or_default());
+				}
+			}
+			raw.types.push(RawType {
+				name: r.string(map, "name", "type", None).unwrap_or_default(),
+				kind: r.string(map, "kind", "type", None).unwrap_or_default(),
+				default: r.string(map, "default", "type", None),
+				asserts,
+				permissions: r.permission(map, "permissions", "type", None, false),
+				comment: r.string(map, "comment", "type", None),
+			});
 		}
+	}
+	for m in r.array(db, "models", "db", None).to_vec() {
+		r.diagnostics.push(Diagnostic::new(
+			Severity::Warning,
+			codes::DEFINITION_UNSUPPORTED,
+			m.to_string(),
+			"INFO FOR DB category `models` is not part of schema document v2",
+		));
 	}
 
 	raw.diagnostics = r.diagnostics;
@@ -1402,7 +1427,11 @@ mod tests {
 				"permissions": true,
 				"unsigned": true,
 			}],
-			"types": [{ "kind": "'sad' | 'ok'", "name": "mood", "permissions": true }],
+			"types": [{
+				"asserts": [{ "check": "$value != 'sad'" }], "comment": "c", "default": "'ok'",
+				"kind": "'sad' | 'ok'", "labels": ["sad", "ok"], "name": "mood",
+				"permissions": true,
+			}],
 		});
 		let input = StructureInput {
 			db: &db,
@@ -1422,8 +1451,18 @@ mod tests {
 			vec![
 				"DIGEST is not carried by schema document v2",
 				"CAPABILITIES is not carried by schema document v2",
-				"INFO FOR DB category `types` is not part of schema document v2",
 			]
+		);
+		assert_eq!(
+			on_40.types,
+			vec![RawType {
+				name: "mood".into(),
+				kind: "'sad' | 'ok'".into(),
+				default: Some("'ok'".into()),
+				asserts: vec!["$value != 'sad'".into()],
+				permissions: Permission::Bool(true),
+				comment: Some("c".into()),
+			}]
 		);
 		assert_eq!(on_40.modules.len(), 1);
 		assert_eq!(on_40.modules[0].name, "mod::demo");

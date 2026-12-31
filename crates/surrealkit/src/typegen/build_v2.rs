@@ -18,9 +18,10 @@ use super::document::{
 	Access, Analyzer, Api, AssertClause, Bucket, Changefeed, Config, DefaultClause, DefaultMode,
 	Event, ExprClause, Field, FieldPermissions, Fulltext, Function, FunctionArg, Index, IndexType,
 	Kind, ModuleDef, OnDelete, Param, Permission, Provenance, Reference, SCHEMA_DOCUMENT_VERSION,
-	SchemaDocument, Sequence, Table, TablePermissions, TableType, User, ValueClause, Vector, View,
+	SchemaDocument, Sequence, Table, TablePermissions, TableType, TypeDef, User, ValueClause,
+	Vector, View,
 };
-use super::kind_v2::{ParsedKind, parse_id_top, parse_nested, parse_top};
+use super::kind_v2::{ParsedKind, TypeNames, parse_id_top, parse_nested, parse_top_with};
 use super::refine::{has_fallback, reads_input, recognize};
 use super::scan::{field_path, tokenize};
 use super::type_parser::is_key_part_name;
@@ -101,6 +102,17 @@ pub(super) struct RawFunction {
 	pub comment: Option<String>,
 }
 
+/// A named type as an adapter read it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RawType {
+	pub name: String,
+	pub kind: String,
+	pub default: Option<String>,
+	pub asserts: Vec<String>,
+	pub permissions: Permission,
+	pub comment: Option<String>,
+}
+
 /// Everything an adapter read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct RawSchema {
@@ -115,6 +127,7 @@ pub(super) struct RawSchema {
 	pub modules: Vec<ModuleDef>,
 	pub configs: Vec<Config>,
 	pub users: Vec<User>,
+	pub types: Vec<RawType>,
 	/// What the adapter itself could not read.
 	pub diagnostics: Vec<Diagnostic>,
 }
@@ -131,17 +144,21 @@ pub(crate) fn is_surrealkit_metadata(table: &str) -> bool {
 /// Interpret `raw` into a finished document: sorted, diagnosed and digested.
 pub(super) fn build(raw: RawSchema, provenance: Provenance) -> Result<SchemaDocument> {
 	let mut diagnostics = raw.diagnostics;
+	let names: TypeNames = raw.types.iter().map(|t| t.name.clone()).collect();
 	let mut tables: Vec<Table> = raw
 		.tables
 		.into_iter()
 		.filter(|t| !is_surrealkit_metadata(&t.name))
-		.map(|t| build_table(t, &mut diagnostics))
+		.map(|t| build_table(t, &names, &mut diagnostics))
 		.collect();
 	tables.sort_by(|a, b| a.name.cmp(&b.name));
 
 	let mut functions: Vec<Function> =
-		raw.functions.into_iter().map(|f| build_function(f, &mut diagnostics)).collect();
+		raw.functions.into_iter().map(|f| build_function(f, &names, &mut diagnostics)).collect();
 	functions.sort_by(|a, b| a.name.cmp(&b.name));
+
+	let types: Vec<TypeDef> =
+		raw.types.into_iter().map(|t| build_type(t, &names, &mut diagnostics)).collect();
 
 	let mut apis = raw.apis;
 	for api in &mut apis {
@@ -189,6 +206,7 @@ pub(super) fn build(raw: RawSchema, provenance: Provenance) -> Result<SchemaDocu
 		modules: sorted_by_name(raw.modules, |m| &m.name),
 		configs,
 		users: sorted_by_name(users, |u| &u.name),
+		types: sorted_by_name(types, |t| &t.name),
 		diagnostics: Vec::new(),
 	};
 	doc.diagnostics = sort_diagnostics(diagnostics);
@@ -228,7 +246,7 @@ fn kind_problems(
 	}
 }
 
-fn build_table(raw: RawTable, diagnostics: &mut Vec<Diagnostic>) -> Table {
+fn build_table(raw: RawTable, types: &TypeNames, diagnostics: &mut Vec<Diagnostic>) -> Table {
 	let name = raw.name;
 	if raw.view.is_some() {
 		diagnostics.push(
@@ -261,10 +279,15 @@ fn build_table(raw: RawTable, diagnostics: &mut Vec<Diagnostic>) -> Table {
 
 	let mut id_key = None;
 	let mut id_key_names = None;
+	let mut id_assert = None;
 	let mut fields = Vec::new();
-	for raw_field in raw.fields {
+	for mut raw_field in raw.fields {
 		let path = field_path(&raw_field.name);
 		if path == ["id"] {
+			// Taken out first: what is left besides TYPE has no place in the document.
+			id_assert = raw_field.assert.take().map(|expr| ExprClause {
+				expr,
+			});
 			(id_key, id_key_names) = build_id_key(&name, raw_field, diagnostics);
 			continue;
 		}
@@ -283,7 +306,7 @@ fn build_table(raw: RawTable, diagnostics: &mut Vec<Diagnostic>) -> Table {
 				.on_field(path.clone()),
 			);
 		}
-		fields.push(build_field(&name, path, raw_field, diagnostics));
+		fields.push(build_field(&name, path, raw_field, types, diagnostics));
 	}
 	fields.sort_by(|a, b| a.path.cmp(&b.path));
 	implicit_parents(&name, &fields, diagnostics);
@@ -309,6 +332,7 @@ fn build_table(raw: RawTable, diagnostics: &mut Vec<Diagnostic>) -> Table {
 		permissions: raw.permissions,
 		id_key,
 		id_key_names,
+		id_assert,
 		comment: raw.comment,
 		fields,
 		indexes,
@@ -318,7 +342,7 @@ fn build_table(raw: RawTable, diagnostics: &mut Vec<Diagnostic>) -> Table {
 }
 
 /// The key kind declared by `DEFINE FIELD id`, and the names of its parts when the type names
-/// them. Clauses other than `TYPE` are ignored with a warning. Without `TYPE` the key is
+/// them. Clauses other than `TYPE` are ignored with a warning; the caller keeps the `ASSERT`. Without `TYPE` the key is
 /// `any`, with the info `field-kind-undeclared`.
 ///
 /// SurrealDB 4.0 lets the type name the parts of the key (`TYPE [city: string, at: datetime]`).
@@ -356,7 +380,7 @@ fn build_id_key(
 				Severity::Warning,
 				codes::FIELD_ID_CLAUSES_IGNORED,
 				source.clone(),
-				"`DEFINE FIELD id` carries clauses besides TYPE; only the key kind is used.",
+				"`DEFINE FIELD id` carries clauses besides TYPE and ASSERT; they are not used.",
 			)));
 		}
 		if raw.key_components.is_some() {
@@ -374,7 +398,7 @@ fn build_id_key(
 			Severity::Warning,
 			codes::FIELD_ID_CLAUSES_IGNORED,
 			source.clone(),
-			"`DEFINE FIELD id` carries clauses besides TYPE; only the key kind is used.",
+			"`DEFINE FIELD id` carries clauses besides TYPE and ASSERT; they are not used.",
 		)));
 	}
 	let names = match id_key_names(&parsed.kind, raw.key_components, text_names) {
@@ -462,12 +486,13 @@ fn build_field(
 	table: &str,
 	path: Vec<String>,
 	raw: RawField,
+	types: &TypeNames,
 	diagnostics: &mut Vec<Diagnostic>,
 ) -> Field {
 	let at = |d: Diagnostic| d.on_table(table).on_field(path.clone());
 	let (kind, optional) = match &raw.kind {
 		Some(text) => {
-			let parsed = parse_top(text);
+			let parsed = parse_top_with(text, types);
 			kind_problems(&parsed, text, at, diagnostics);
 			(Some(parsed.kind), parsed.optional)
 		}
@@ -786,7 +811,26 @@ fn build_index(raw: RawIndex) -> Index {
 	}
 }
 
-fn build_function(raw: RawFunction, diagnostics: &mut Vec<Diagnostic>) -> Function {
+/// A named type.
+fn build_type(raw: RawType, types: &TypeNames, diagnostics: &mut Vec<Diagnostic>) -> TypeDef {
+	let parsed = parse_top_with(&raw.kind, types);
+	kind_problems(&parsed, &raw.kind, |d| d, diagnostics);
+	TypeDef {
+		name: raw.name,
+		kind: parsed.kind,
+		optional: parsed.optional,
+		default: raw.default,
+		asserts: raw.asserts,
+		permissions: raw.permissions,
+		comment: raw.comment,
+	}
+}
+
+fn build_function(
+	raw: RawFunction,
+	types: &TypeNames,
+	diagnostics: &mut Vec<Diagnostic>,
+) -> Function {
 	let name = if raw.name.starts_with("fn::") {
 		raw.name
 	} else {
@@ -797,7 +841,7 @@ fn build_function(raw: RawFunction, diagnostics: &mut Vec<Diagnostic>) -> Functi
 		.args
 		.iter()
 		.map(|(arg, text)| {
-			let parsed = parse_top(text);
+			let parsed = parse_top_with(text, types);
 			kind_problems(&parsed, text, at, diagnostics);
 			FunctionArg {
 				name: arg.trim_start_matches('$').to_string(),
@@ -831,7 +875,7 @@ fn build_function(raw: RawFunction, diagnostics: &mut Vec<Diagnostic>) -> Functi
 		}
 	}
 	let returns = raw.returns.map(|text| {
-		let parsed = parse_top(&text);
+		let parsed = parse_top_with(&text, types);
 		kind_problems(&parsed, &text, at, diagnostics);
 		if parsed.optional {
 			match parsed.kind {

@@ -24,7 +24,7 @@ export const PersonFields = {
 	name: SurrealSchema.String.check(Schema.isBetweenCodePoints(1, 80)),
 	nickname: SurrealSchema.String,
 	"odd.name": SurrealSchema.String,
-	pattern: SurrealSchema.String,
+	pattern: SurrealSchema.String.check(SurrealSchema.Rule.field("pattern", "$value = NONE OR $value = /^[a-z]+$/", (value) => SurrealSchema.Rule.like(value, /^[a-z]+$/u))),
 	phones: Schema.Array(Schema.Struct({
 		kind: Schema.Literals(["home", "mobile", "work"]),
 	})),
@@ -265,7 +265,7 @@ export const PersonJsonFields = {
 	name: SurrealSchema.String.check(Schema.isBetweenCodePoints(1, 80)),
 	nickname: SurrealSchema.String,
 	"odd.name": SurrealSchema.String,
-	pattern: SurrealSchema.String,
+	pattern: SurrealSchema.String.check(SurrealSchema.Rule.field("pattern", "$value = NONE OR $value = /^[a-z]+$/", (value) => SurrealSchema.Rule.like(value, /^[a-z]+$/u))),
 	phones: Schema.Array(Schema.Struct({
 		kind: Schema.Literals(["home", "mobile", "work"]),
 	})),

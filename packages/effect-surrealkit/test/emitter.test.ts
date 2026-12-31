@@ -30,11 +30,13 @@ import {
 	compiledPath,
 	corpusOptions,
 	examplePath,
+	generateExcepting,
 	goldenDir,
 	goldens,
 	jsonSchemaPath,
 	membersPath,
 	readJson,
+	rulesPath,
 	sha256,
 	withoutToolVersions,
 } from './documents.js';
@@ -58,6 +60,7 @@ describe('input documents', () => {
 		['compiled corpus', compiledPath('corpus')],
 		['compiled field-presence tables', compiledPath('field-presence')],
 		['compiled members fixture', membersPath],
+		['compiled rules fixture', rulesPath],
 	] as const) {
 		it(`${name} validates against the published JSON Schema`, () => {
 			const valid = validate(readJson(path));
@@ -87,7 +90,7 @@ describe('input documents', () => {
 			'structure-4.0',
 		);
 		const generated = await run(
-			generate(document, corpusOptions, { sha256 }),
+			generateExcepting(document, corpusOptions, { sha256 }),
 		);
 		expect(generated.files.some((file) => file.path === 'person.ts')).toBe(
 			true,
@@ -123,7 +126,7 @@ describe('access authentication policy', () => {
 			const decoded = await run(decodeDocument(document));
 			expect(decoded.accesses[0]?.authenticate).toBe(expression);
 			const generated = await run(
-				generate(document, { ...corpusOptions }, { sha256 }),
+				generateExcepting(document, { ...corpusOptions }, { sha256 }),
 			);
 			// The manifest is the digest's only home in generated code, so a schema
 			// change leaves every module whose own output did not change untouched.
@@ -293,9 +296,9 @@ describe('golden generated output', () => {
 describe('generation rules', () => {
 	it('opts into pipeable composition without changing default output', async () => {
 		const document = readJson(compiledPath('corpus'));
-		const normal = await run(generate(document, corpusOptions));
+		const normal = await run(generateExcepting(document, corpusOptions));
 		const piped = await run(
-			generate(document, { ...corpusOptions, pipeable: true }),
+			generateExcepting(document, { ...corpusOptions, pipeable: true }),
 		);
 		expect(piped.files.map((file) => file.path)).toEqual(
 			normal.files.map((file) => file.path),
@@ -362,7 +365,7 @@ describe('generation rules', () => {
 	it('never chains pipe calls in pipeable output', async () => {
 		const document = readJson(compiledPath('corpus'));
 		const piped = await run(
-			generate(document, { ...corpusOptions, pipeable: true }),
+			generateExcepting(document, { ...corpusOptions, pipeable: true }),
 		);
 		for (const file of piped.files)
 			expect(file.content, file.path).not.toMatch(
@@ -400,7 +403,9 @@ describe('generation rules', () => {
 			{ ...template, name: 'team', fields: [] },
 		];
 		document.functions = [];
-		const result = await run(generate(withDigest(document), corpusOptions));
+		const result = await run(
+			generateExcepting(withDigest(document), corpusOptions),
+		);
 		const ids =
 			result.files.find((file) => file.path === 'ids.ts')?.content ?? '';
 		expect(
@@ -443,7 +448,9 @@ describe('generation rules', () => {
 			field(['details'], { kind: 'object' }, { flexible: true }),
 			field(['details', 'name'], string),
 		);
-		const result = await run(generate(withDigest(document), corpusOptions));
+		const result = await run(
+			generateExcepting(withDigest(document), corpusOptions),
+		);
 		const module =
 			result.files.find((file) => file.path === 'team.ts')?.content ?? '';
 		const [native, json] = module.split('export const TeamJsonFields = {');
@@ -508,7 +515,9 @@ describe('generation rules', () => {
 			{ ...edge, name: 'z_link', type },
 			{ ...edge, name: 'a_link', type },
 		);
-		const result = await run(generate(withDigest(document), corpusOptions));
+		const result = await run(
+			generateExcepting(withDigest(document), corpusOptions),
+		);
 		const team = result.files.find(({ path }) => path === 'team.ts');
 		expect(team?.content).toContain(
 			'relations: { in: ["a_link", "z_link"], out: ["a_link", "member_of", "z_link"] }',
@@ -534,7 +543,9 @@ describe('generation rules', () => {
 				kind: { kind: 'string' },
 			})),
 		);
-		const result = await run(generate(withDigest(document), corpusOptions));
+		const result = await run(
+			generateExcepting(withDigest(document), corpusOptions),
+		);
 		const module =
 			result.files.find((file) => file.path === 'member-of.ts')
 				?.content ?? '';
@@ -549,7 +560,10 @@ describe('generation rules', () => {
 
 	it('reports producer VALUE as excluded from all writes', async () => {
 		const result = await run(
-			generate(readJson(compiledPath('field-presence')), corpusOptions),
+			generateExcepting(
+				readJson(compiledPath('field-presence')),
+				corpusOptions,
+			),
 		);
 		const module =
 			result.files.find((file) => file.path === 'm.ts')?.content ?? '';
@@ -565,7 +579,9 @@ describe('generation rules', () => {
 			at(document.tables, 0).fields as Array<Record<string, unknown>>,
 			0,
 		).surprise = true;
-		const error = await failure(generate(document, { ...corpusOptions }));
+		const error = await failure(
+			generateExcepting(document, { ...corpusOptions }),
+		);
 		expect(error.message).toMatch(/Expected no excess property/);
 		expect(error.message).toMatch(/surprise/);
 	});
@@ -574,7 +590,7 @@ describe('generation rules', () => {
 		const document = example();
 		at(document.tables, 0).comment = 'edited by hand';
 		const error = await failure(
-			generate(document, { ...corpusOptions }, { sha256 }),
+			generateExcepting(document, { ...corpusOptions }, { sha256 }),
 		);
 		expect(error.message).toMatch(/semanticDigest mismatch/);
 	});
@@ -589,10 +605,12 @@ describe('generation rules', () => {
 			source: 'mystery',
 			reason: 'A kind string could not be parsed.',
 		});
-		const error = await failure(generate(document, { ...corpusOptions }));
+		const error = await failure(
+			generateExcepting(document, { ...corpusOptions }),
+		);
 		expect(error.message).toMatch(/kind-unrecognized \(doc body\)/);
 		const acknowledged = await run(
-			generate(document, {
+			generateExcepting(document, {
 				...corpusOptions,
 				acknowledge: { 'kind-unrecognized': 'tracked upstream' },
 			}),
@@ -604,13 +622,16 @@ describe('generation rules', () => {
 		expect(
 			(
 				await failure(
-					generate(example(), { ...corpusOptions, ints: 'bigint' }),
+					generateExcepting(example(), {
+						...corpusOptions,
+						ints: 'bigint',
+					}),
 				)
 			).message,
 		).toMatch(/ints/);
-		expect((await failure(generate(example(), {}))).message).toMatch(
-			/store/,
-		);
+		expect(
+			(await failure(generateExcepting(example(), {}))).message,
+		).toMatch(/store/);
 	});
 
 	it('refuses names that would collide, and accepts an explicit rename', async () => {
@@ -623,11 +644,11 @@ describe('generation rules', () => {
 			(a.name as string) < (b.name as string) ? -1 : 1,
 		);
 		const error = await failure(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		expect(error.message).toMatch(/would be generated for both/);
 		const renamed = await run(
-			generate(withDigest(document), {
+			generateExcepting(withDigest(document), {
 				...corpusOptions,
 				names: { Person: 'PersonUpper' },
 			}),
@@ -637,7 +658,7 @@ describe('generation rules', () => {
 
 	it('applies per-field presence overrides', async () => {
 		const result = await run(
-			generate(example(), {
+			generateExcepting(example(), {
 				...corpusOptions,
 				fields: { 'person.email': { create: 'optional' } },
 			}),
@@ -651,7 +672,9 @@ describe('generation rules', () => {
 
 	it('reports kinds without an SDK value representation, and document warnings', async () => {
 		const result = await run(
-			generate(readJson(compiledPath('corpus')), { ...corpusOptions }),
+			generateExcepting(readJson(compiledPath('corpus')), {
+				...corpusOptions,
+			}),
 		);
 		expect(result.warnings).toEqual([
 			'document: definition-duplicate (person flagged): defined 2 times (schema/04_fields.surql, schema/04_fields.surql); SurrealKit applies every DEFINE but a sequence as OVERWRITE, so the last one wins, which raw SurrealQL would not do for IF NOT EXISTS',
@@ -676,13 +699,13 @@ describe('generation rules', () => {
 		>;
 		document.tables.push({ ...structuredClone(team), name: 'org_id' });
 		const error = await failure(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		expect(error.message).toMatch(
 			/`OrgId` would be generated for both table `org_id` and the referenced table `org`/,
 		);
 		const renamed = await run(
-			generate(withDigest(document), {
+			generateExcepting(withDigest(document), {
 				...corpusOptions,
 				names: { org_id: 'OrgKey' },
 			}),
@@ -694,16 +717,20 @@ describe('generation rules', () => {
 		const document = example();
 		at(document.tables, 0).surprise = true;
 		expect(
-			(await failure(generate(document, { ...corpusOptions })))._tag,
+			(await failure(generateExcepting(document, { ...corpusOptions })))
+				._tag,
 		).toBe('DocumentError');
-		expect((await failure(generate(example(), {})))._tag).toBe(
+		expect((await failure(generateExcepting(example(), {})))._tag).toBe(
 			'OptionsError',
 		);
 		const edited = example();
 		at(edited.tables, 0).comment = 'edited by hand';
 		expect(
-			(await failure(generate(edited, { ...corpusOptions }, { sha256 })))
-				._tag,
+			(
+				await failure(
+					generateExcepting(edited, { ...corpusOptions }, { sha256 }),
+				)
+			)._tag,
 		).toBe('GenerateError');
 	});
 
@@ -736,7 +763,7 @@ describe('generation rules', () => {
 			JSON.stringify(x.path) < JSON.stringify(y.path) ? -1 : 1,
 		);
 		const result = await run(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		const module =
 			result.files.find((f) => f.path === 'team.ts')?.content ?? '';
@@ -763,7 +790,7 @@ describe('generation rules', () => {
 		>;
 		document.tables.push({ ...structuredClone(team), name: 'org_or_team' });
 		const error = await failure(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		expect(error.message).toMatch(
 			/`OrgOrTeamId` would be generated for both record<org \| team> and table `org_or_team`/,
@@ -797,7 +824,7 @@ describe('generation rules', () => {
 			(x.name as string) < (y.name as string) ? -1 : 1,
 		);
 		const error = await failure(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		expect(error.message).toMatch(
 			/`AOrBOrCId` would be generated for both record<a_or_b \| c> and record<a \| b_or_c>/,
@@ -807,7 +834,7 @@ describe('generation rules', () => {
 
 	it('keeps datetimes in record keys as SDK values under the effect-datetime profile', async () => {
 		const result = await run(
-			generate(readJson(compiledPath('corpus')), {
+			generateExcepting(readJson(compiledPath('corpus')), {
 				...corpusOptions,
 				datetime: 'effect-datetime',
 			}),
@@ -840,7 +867,9 @@ describe('generation rules', () => {
 		) => result.files.find((f) => f.path === path)?.content ?? '';
 
 		it('prints the names on the id, each part as a selected field only, and the names on the descriptor', async () => {
-			const result = await run(generate(corpus(), { ...corpusOptions }));
+			const result = await run(
+				generateExcepting(corpus(), { ...corpusOptions }),
+			);
 			expect(fileOf(result, 'ids.ts')).toContain(
 				'export const ReadingId = SurrealSchema.RecordIdFor("reading", { key: Schema.Tuple([SurrealSchema.String, SurrealSchema.DateTime]), parts: ["city", "at"] }).pipe(Schema.brand("corpus/reading"));',
 			);
@@ -884,7 +913,7 @@ describe('generation rules', () => {
 		it('gives a part the integer profile of its id, in the key and in the row alike', async () => {
 			// Only the id is switched: every other integer stays a number.
 			const result = await run(
-				generate(corpus(), {
+				generateExcepting(corpus(), {
 					...corpusOptions,
 					fields: { 'sample.id': { int: 'bigint' } },
 				}),
@@ -898,7 +927,7 @@ describe('generation rules', () => {
 			expect(fileOf(result, 'id-int.ts')).not.toContain('Int64');
 			// And the other way round: a bigint store whose id stays a number.
 			const mixed = await run(
-				generate(corpus(), {
+				generateExcepting(corpus(), {
 					...corpusOptions,
 					int: 'bigint',
 					fields: { 'sample.id': { int: 'safe-number' } },
@@ -915,7 +944,7 @@ describe('generation rules', () => {
 
 		it('keeps a datetime part an SDK value under the effect-datetime profile, as the key holds it', async () => {
 			const result = await run(
-				generate(corpus(), {
+				generateExcepting(corpus(), {
 					...corpusOptions,
 					datetime: 'effect-datetime',
 				}),
@@ -935,7 +964,7 @@ describe('generation rules', () => {
 				{ create: 'optional' },
 			]) {
 				const error = await failure(
-					generate(corpus(), {
+					generateExcepting(corpus(), {
 						...corpusOptions,
 						fields: { 'sample.channel': settings },
 					}),
@@ -1030,7 +1059,7 @@ describe('generation rules', () => {
 	describe('the fields option', () => {
 		it('refuses an entry that names nothing in the document', async () => {
 			const error = await failure(
-				generate(example(), {
+				generateExcepting(example(), {
 					...corpusOptions,
 					fields: {
 						'person.emial': { create: 'optional' },
@@ -1076,14 +1105,14 @@ describe('generation rules', () => {
 			expect(Object.keys(fields).length).toBeGreaterThan(100);
 			expect(Object.keys(fields)).toContain('person.tags.*');
 			const result = await run(
-				generate(document, { ...corpusOptions, fields }),
+				generateExcepting(document, { ...corpusOptions, fields }),
 			);
 			expect(result.files.length).toBeGreaterThan(0);
 		});
 
 		it('lets an acknowledged entry through as a warning', async () => {
 			const result = await run(
-				generate(example(), {
+				generateExcepting(example(), {
 					...corpusOptions,
 					acknowledge: {
 						'option-field-unknown':
@@ -1104,7 +1133,7 @@ describe('generation rules', () => {
 		const team = tables.find((table) => table.name === 'team');
 		tables.push({ ...team, name: 'store' });
 		const result = await run(
-			generate(withDigest(document), { store: 'shop' }),
+			generateExcepting(withDigest(document), { store: 'shop' }),
 		);
 		const paths = result.files.map((f) => f.path);
 		expect(paths).toContain('store.ts');
@@ -1130,7 +1159,7 @@ describe('generation rules', () => {
 				name: `person_${String(n).padStart(3, '0')}`,
 			});
 		const result = await run(
-			generate(withDigest(document), { store: 'wide' }),
+			generateExcepting(withDigest(document), { store: 'wide' }),
 		);
 		const dir = mkdtempSync(join(import.meta.dirname, 'tmp-wide-'));
 		try {
@@ -1181,7 +1210,7 @@ describe('generation rules', () => {
 		document.tables = [];
 		document.functions = [];
 		const result = await run(
-			generate(withDigest(document), { store: 'empty' }),
+			generateExcepting(withDigest(document), { store: 'empty' }),
 		);
 		const ids =
 			result.files.find((f) => f.path === 'ids.ts')?.content ?? '';
@@ -1215,13 +1244,21 @@ describe('generation rules', () => {
 
 	it('keeps `.js` imports by default and writes `.ts` ones on request', async () => {
 		const document = readJson(compiledPath('corpus'));
-		const plain = await run(generate(document, { ...corpusOptions }));
+		const plain = await run(
+			generateExcepting(document, { ...corpusOptions }),
+		);
 		const explicit = await run(
-			generate(document, { ...corpusOptions, importExtension: '.js' }),
+			generateExcepting(document, {
+				...corpusOptions,
+				importExtension: '.js',
+			}),
 		);
 		expect(explicit.files).toEqual(plain.files);
 		const ts = await run(
-			generate(document, { ...corpusOptions, importExtension: '.ts' }),
+			generateExcepting(document, {
+				...corpusOptions,
+				importExtension: '.ts',
+			}),
 		);
 		const index =
 			ts.files.find((f) => f.path === 'index.ts')?.content ?? '';
@@ -1234,7 +1271,7 @@ describe('generation rules', () => {
 		expect(
 			(
 				await failure(
-					generate(document, {
+					generateExcepting(document, {
 						...corpusOptions,
 						importExtension: '.mjs',
 					}),
@@ -1262,7 +1299,7 @@ describe('generation rules', () => {
 			},
 		});
 		const result = await run(
-			generate(withDigest(document), {
+			generateExcepting(withDigest(document), {
 				...corpusOptions,
 				importExtension: '.ts',
 			}),
@@ -1400,7 +1437,7 @@ describe('generation rules', () => {
 			(x.name as string) < (y.name as string) ? -1 : 1,
 		);
 		const result = await run(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		const module = (file: string) =>
 			result.files.find((f) => f.path === file)?.content ?? '';
@@ -1439,7 +1476,7 @@ describe('generation rules', () => {
 			JSON.stringify(x.path) < JSON.stringify(y.path) ? -1 : 1,
 		);
 		const result = await run(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		const team_ts =
 			result.files.find((f) => f.path === 'team.ts')?.content ?? '';
@@ -1450,7 +1487,7 @@ describe('generation rules', () => {
 		// The corpus: tables with only an id take exactly {} as their content;
 		// open rows keep the empty base of their record rest.
 		const corpus = await run(
-			generate(readJson(compiledPath('corpus')), corpusOptions),
+			generateExcepting(readJson(compiledPath('corpus')), corpusOptions),
 		);
 		const sink =
 			corpus.files.find((f) => f.path === 'sink.ts')?.content ?? '';
@@ -1494,7 +1531,7 @@ describe('generation rules', () => {
 			JSON.stringify(x.path) < JSON.stringify(y.path) ? -1 : 1,
 		);
 		const result = await run(
-			generate(withDigest(document), { ...corpusOptions }),
+			generateExcepting(withDigest(document), { ...corpusOptions }),
 		);
 		const module =
 			result.files.find((f) => f.path === 'team.ts')?.content ?? '';

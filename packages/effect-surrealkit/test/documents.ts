@@ -3,7 +3,14 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { semanticDigest } from '../src/emitter/index.js';
+import { Effect } from 'effect';
+
+import {
+	type GenerateHooks,
+	generate,
+	report,
+	semanticDigest,
+} from '../src/emitter/index.js';
 
 const corpus = join(
 	import.meta.dirname,
@@ -128,18 +135,100 @@ export const subsetOf = (
 export const corpusAcknowledge = readJson(corpusPath('corpus.json'))
 	.acknowledge as Readonly<Record<string, string>>;
 
+/**
+ * The fields of the pinned documents that have no exact type, each named with
+ * its reason, by the golden that generates them.
+ */
+export const exampleConfigPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'example.emit.json',
+);
+export const exceptions = {
+	...readJson(join(import.meta.dirname, 'fixtures', 'exceptions.json')),
+	example: readJson(exampleConfigPath).exceptions,
+} as Readonly<
+	Record<
+		'corpus' | 'example' | 'presence',
+		ReadonlyArray<{
+			readonly field: string;
+			readonly type: string;
+			readonly reason: string;
+		}>
+	>
+>;
+
 /** Emitter options for documents compiled from the corpus. */
 export const corpusOptions = {
 	store: 'corpus',
 	acknowledge: corpusAcknowledge,
+	exceptions: exceptions.corpus,
 } as const;
+
+/**
+ * `generate` for the tests that are about something else than exact types and
+ * rules: it names every exception the document needs. rules.test.ts, the
+ * goldens and the CLI tests run the generator as it is.
+ */
+export const generateExcepting = (
+	document: unknown,
+	options: Readonly<Record<string, unknown>>,
+	hooks?: GenerateHooks,
+) => {
+	const { exceptions: _, ...rest } = options;
+	return report(document, rest).pipe(
+		Effect.map(({ problems }) =>
+			problems.flatMap(({ exception }) =>
+				exception === undefined
+					? []
+					: [{ ...exception, reason: 'not what this test is about' }],
+			),
+		),
+		Effect.orElseSucceed(() => []),
+		Effect.flatMap((named) =>
+			generate(document, { ...rest, exceptions: named }, hooks),
+		),
+	);
+};
+
+/** Every rule shape of the grammar, and every reason a rule stays with the engine. */
+export const rulesPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'rules',
+	'rules.v2.json',
+);
+export const rulesSchemaPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'rules',
+	'database',
+	'schema',
+	'rules.surql',
+);
+
+/** What SurrealDB 4.0 added to kinds: named types, dates, sized numbers, id parts. */
+export const kindsPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'kinds',
+	'kinds.v2.json',
+);
+export const kindsSchemaPath = join(
+	import.meta.dirname,
+	'fixtures',
+	'kinds',
+	'database',
+	'schema',
+	'kinds.surql',
+);
 
 /** Golden variants: an input document, emitter options, and an output directory. */
 export const goldens = [
 	{
 		name: 'example',
 		document: () => readJson(examplePath),
-		options: { store: 'corpus' },
+		options: { store: 'corpus', exceptions: exceptions.example },
 	},
 	{
 		name: 'example-bigint',
@@ -149,6 +238,7 @@ export const goldens = [
 			int: 'bigint',
 			datetime: 'effect-datetime',
 			patch: true,
+			exceptions: exceptions.example,
 		},
 	},
 	{
@@ -166,12 +256,12 @@ export const goldens = [
 				tables: ['id_int', 'id_union'],
 				functions: ['fn::optional_first'],
 			}),
-		options: { ...corpusOptions, int: 'bigint' },
+		options: { ...corpusOptions, int: 'bigint', exceptions: [] },
 	},
 	{
 		name: 'presence',
 		document: presenceDocument,
-		options: { store: 'presence' },
+		options: { store: 'presence', exceptions: exceptions.presence },
 	},
 	{
 		name: 'members',
@@ -183,6 +273,18 @@ export const goldens = [
 		name: 'scripts',
 		document: () => readJson(scriptsDocumentPath),
 		options: { store: 'scripts' },
+	},
+	{
+		// ASSERT rules in the codecs (test/rules.test.ts, rule-engine.test.ts).
+		name: 'rules',
+		document: () => readJson(rulesPath),
+		options: { store: 'rules' },
+	},
+	{
+		// test/kinds.test.ts, kinds-engine.test.ts
+		name: 'kinds',
+		document: () => readJson(kindsPath),
+		options: { store: 'kinds' },
 	},
 ] as const;
 
