@@ -73,6 +73,7 @@ DEFINE FIELD hint ON parcel TYPE option<{ kind: string }>;
 DEFINE FIELD OVERWRITE hint.kind ON parcel TYPE string ASSERT string::len($value) <= 3;
 DEFINE FIELD boxes ON parcel TYPE array<{ kind: string }>;
 DEFINE FIELD OVERWRITE boxes.*.kind ON parcel TYPE string ASSERT string::len($value) <= 3;
+DEFINE FIELD labels ON parcel TYPE array<string> DEFAULT [] ASSERT $value ALLINSIDE ['fragile', 'express'];
 -- Elements of a set, and elements that may be missing.
 DEFINE FIELD colours ON parcel TYPE set<string>;
 DEFINE FIELD OVERWRITE colours.* ON parcel TYPE string ASSERT string::len($value) < 8;

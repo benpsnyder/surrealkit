@@ -339,7 +339,8 @@ its top-level `AND`s, and each part goes to one of three places:
 A rule the codec could ask if it were written another way stops the
 generation, with the reason. The grammar has the literals of SurrealQL,
 `$value`, `$this`, fields by name, `.key`, `[n]`, `[WHERE …]`; `= != < <= > >=
-INSIDE CONTAINS`, `AND OR ! ??`, `+ - *`, `IF … ELSE`, `<string>`;
+INSIDE CONTAINS`, `ALLINSIDE` for an `array<string>` and a list of string
+literals, `AND OR ! ??`, `+ - *`, `IF … ELSE`, `<string>`;
 `string::len trim matches concat contains starts_with ends_with`, `array::len
 distinct all any`, `math::sum` of ints, `record::id`; and the schema's own
 functions of one `RETURN`. Each answers as SurrealDB 4.0.2 does, also where

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "semanticDigest": "sha256:098b3c1e8a5e35c95ce40c8f2a4ac3de52a4ecd3b2a7c6a30d7305ba9b9b950d",
+  "semanticDigest": "sha256:b27e8bc8c2d81cb7340dd31d20b4bb630668bb595af3f68c563a4f4582d3dfd4",
   "provenance": {
     "generator": {
       "name": "surrealkit",
@@ -20,7 +20,7 @@
       "files": [
         {
           "path": "schema/rules.surql",
-          "sha256": "2e58eee0d062f331f62a4b32b568d3571552ec36d8a8088d0958148814a3a871"
+          "sha256": "6aaf09c61ec38b25d6442959e10a930465b86dfd2f55ab38b05d4dea604c935a"
         }
       ]
     },
@@ -1397,6 +1397,53 @@
         },
         {
           "path": [
+            "labels"
+          ],
+          "kind": {
+            "kind": "array",
+            "item": {
+              "kind": "string"
+            }
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "default": {
+            "mode": "create",
+            "expr": "[]"
+          },
+          "assert": {
+            "expr": "$value ALLINSIDE ['fragile', 'express']"
+          },
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD labels ON parcel TYPE array<string> DEFAULT [] ASSERT $value ALLINSIDE ['fragile', 'express'] PERMISSIONS FULL"
+        },
+        {
+          "path": [
+            "labels",
+            "*"
+          ],
+          "kind": {
+            "kind": "string"
+          },
+          "optional": false,
+          "flexible": false,
+          "readonly": false,
+          "inline": false,
+          "permissions": {
+            "select": true,
+            "create": true,
+            "update": true
+          },
+          "define": "DEFINE FIELD labels.* ON parcel TYPE string PERMISSIONS FULL"
+        },
+        {
+          "path": [
             "least"
           ],
           "kind": {
@@ -2176,6 +2223,16 @@
         "kinds"
       ],
       "source": "array::len(array::distinct($value.kind)) = array::len($value) AND array::len($value[WHERE !string::matches(kind, '^[a-z]+$') OR count < 1]) = 0",
+      "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
+    },
+    {
+      "severity": "info",
+      "code": "assert-unrecognized",
+      "table": "parcel",
+      "field": [
+        "labels"
+      ],
+      "source": "$value ALLINSIDE ['fragile', 'express']",
       "reason": "ASSERT is outside the recognised subset (membership, numeric range, string/array length, email); kept as an expression only."
     },
     {
