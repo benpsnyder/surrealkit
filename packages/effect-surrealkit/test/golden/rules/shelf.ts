@@ -9,7 +9,7 @@ export { ShelfId } from "./ids.js";
 
 /** Field schemas of `shelf` that are the same in every operation using them; `refine` and `replaceField` accept these keys. */
 export const ShelfFields = {
-	code: SurrealSchema.String.check(Schema.isPattern(/^[a-z][a-z0-9\/._-]{0,15}$/u)),
+	code: SurrealSchema.String.check(Schema.isPattern(/^[a-z][a-z0-9/._-]{0,15}$/u)),
 	row: SurrealSchema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(40)),
 } as const;
 
@@ -91,7 +91,7 @@ export const ShelfTable = SurrealSchema.table({
 
 /** JSON world: the field schemas of a selected `shelf` row as SurrealDB's HTTP `/sql` renders it (lossy; see the effect-surrealkit README), decoding to the native types. */
 export const ShelfJsonFields = {
-	code: SurrealSchema.String.check(Schema.isPattern(/^[a-z][a-z0-9\/._-]{0,15}$/u)),
+	code: SurrealSchema.String.check(Schema.isPattern(/^[a-z][a-z0-9/._-]{0,15}$/u)),
 	row: SurrealSchema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(40)),
 } as const;
 
