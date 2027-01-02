@@ -850,14 +850,58 @@ const isDayPair = (ast: Ast): ast is Extract<Ast, { t: 'bin' }> =>
 	dayParsed(ast.r) !== undefined &&
 	conjuncts(ast).length === 1;
 
+const MAX_INLINE_DECISIONS = 8;
+
+/** Counts branching operators within the current JS function body. */
+export const decisionCount = (ast: Ast): number => {
+	switch (ast.t) {
+		case 'bin':
+			return (
+				(ast.op === 'AND' || ast.op === 'OR' || ast.op === '??'
+					? 1
+					: 0) +
+				decisionCount(ast.l) +
+				decisionCount(ast.r)
+			);
+		case 'if':
+			return (
+				1 +
+				decisionCount(ast.cond) +
+				decisionCount(ast.yes) +
+				decisionCount(ast.else)
+			);
+		case 'not':
+		case 'cast':
+		case 'get':
+		case 'at':
+			return decisionCount(ast.of);
+		case 'call':
+			return ast.args.reduce((sum, arg) => sum + decisionCount(arg), 0);
+		case 'list':
+			return ast.items.reduce(
+				(sum, item) => sum + decisionCount(item),
+				0,
+			);
+		default:
+			return 0;
+	}
+};
+
+const disjuncts = (ast: Ast): Ast[] =>
+	ast.t === 'bin' && ast.op === 'OR'
+		? [...disjuncts(ast.l), ...disjuncts(ast.r)]
+		: [ast];
+
 /**
  * The parts of a rule that are asked one by one: it holds when every part
- * does. `G OR (a AND b)` is `(G OR a) AND (G OR b)`; the other way round is
- * not the same when `b` can error, so it stays whole.
+ * does. `G OR (a AND b)` is `(G OR a) AND (G OR b)` for a simple guard `G`;
+ * distributing a compound branch duplicates it once per conjunct.
  */
 export const splitRule = (ast: Ast): Ast[] =>
 	conjuncts(ast).flatMap((part) => {
 		if (part.t !== 'bin' || part.op !== 'OR') return [part];
+		if (conjuncts(part.l).length > 1 || decisionCount(part.l) > 4)
+			return [part];
 		const right = conjuncts(part.r);
 		return right.length < 2
 			? [part]
@@ -1328,6 +1372,8 @@ export interface Read {
 export interface CompiledRule {
 	/** A boolean JavaScript expression over `value` and `row`. */
 	readonly code: string;
+	/** Predicate combinator expression when branching exceeds the inline limit. */
+	readonly predicate?: string;
 	readonly readsRow: boolean;
 	readonly readsId: boolean;
 	/** Every field it reads, `*` for an element, `$value` as its own path. */
@@ -1750,6 +1796,26 @@ class Compiler {
 					args: [dayPattern(ast.l) as Ast],
 				})
 			: this.truth(ast);
+	}
+
+	predicate(ast: Ast, params: string): string {
+		if (decisionCount(ast) <= MAX_INLINE_DECISIONS) {
+			const code = isDayPair(ast) ? this.conjunct(ast) : this.truth(ast);
+			return `(${params}): boolean => ${code}`;
+		}
+		if (ast.t === 'bin' && ast.op === 'AND') {
+			const parts = conjuncts(ast).map((part) =>
+				this.predicate(part, params),
+			);
+			return `SurrealSchema.Rule.allOf(${parts.join(', ')})`;
+		}
+		if (ast.t === 'bin' && ast.op === 'OR') {
+			const parts = disjuncts(ast).map((part) =>
+				this.predicate(part, params),
+			);
+			return `SurrealSchema.Rule.anyOf(${parts.join(', ')})`;
+		}
+		return `(${params}): boolean => ${this.truth(ast)}`;
 	}
 
 	private bool(js: string): Value {
@@ -2429,6 +2495,23 @@ export const compileRule = (ast: Ast, scope: RuleScope): CompiledRule => {
 	const reason = engineReason(ast, scope);
 	if (reason !== undefined) engine(reason);
 	const compiler = new Compiler(scope);
+	const combinator =
+		decisionCount(ast) > MAX_INLINE_DECISIONS &&
+		ast.t === 'bin' &&
+		(ast.op === 'AND' || ast.op === 'OR');
+	if (combinator) {
+		const fieldPredicate = compiler.predicate(ast, 'value: unknown');
+		const predicate = compiler.readsRow
+			? new Compiler(scope).predicate(ast, 'value: unknown, row: unknown')
+			: fieldPredicate;
+		return {
+			code: '',
+			predicate,
+			readsRow: compiler.readsRow,
+			readsId: compiler.readsId,
+			reads: [...compiler.reads.values()],
+		};
+	}
 	return {
 		code: compiler.truth(ast),
 		readsRow: compiler.readsRow,

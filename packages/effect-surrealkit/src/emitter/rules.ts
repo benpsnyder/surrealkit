@@ -66,6 +66,8 @@ export interface PlannedRule {
 	readonly check?: string;
 	/** The JavaScript of a `row` rule, over `value` and `row`. */
 	readonly code?: string;
+	/** Predicate combinator expression when branching exceeds the inline limit. */
+	readonly predicate?: string;
 	/** The write codecs that ask a `row` rule, with what the engine supplies. */
 	readonly writes: Readonly<
 		Partial<
@@ -772,7 +774,7 @@ const planTable = (
 					place: 'field',
 					check:
 						namedCheck(asked, value, options, name) ??
-						`SurrealSchema.Rule.field(${json(node.path.join('.'))}, ${json(text)}, (value) => ${rule.code})`,
+						`SurrealSchema.Rule.field(${json(node.path.join('.'))}, ${json(text)}, ${rule.predicate ?? `(value) => ${rule.code}`})`,
 					ast: part,
 					reads: rule.reads,
 				});
@@ -798,17 +800,26 @@ const planTable = (
 							`the engine fills in ${asked.map((path) => `\`${path.join('.')}\``).join(' and ')} when the write leaves it out, and only then asks`;
 				}
 			}
+			const allowNull =
+				node.key === '*' &&
+				field.optional &&
+				!leaves(value).includes('null');
 			rules.push({
 				...base,
 				text,
 				place: 'row',
 				// SurrealDB's JSON writes a missing element as null.
-				code:
-					node.key === '*' &&
-					field.optional &&
-					!leaves(value).includes('null')
-						? `value === null || ${rule.code}`
-						: rule.code,
+				...(rule.predicate !== undefined
+					? {
+							predicate: allowNull
+								? `SurrealSchema.Rule.anyOf((value: unknown): boolean => value === null, ${rule.predicate})`
+								: rule.predicate,
+						}
+					: {
+							code: allowNull
+								? `value === null || ${rule.code}`
+								: rule.code,
+						}),
 				writes,
 				visible: ![
 					...rule.reads.map(({ path }) => path),
@@ -883,7 +894,9 @@ const planId = (
 				...base,
 				text,
 				place: 'row',
-				code: rule.code,
+				...(rule.predicate !== undefined
+					? { predicate: rule.predicate }
+					: { code: rule.code }),
 				unasked: {
 					create: 'a write has the id beside its fields, not in them',
 				},
@@ -1087,7 +1100,7 @@ const planType = (
 					throw new Outside('grammar', 'a type has no row to read');
 				checks.push(
 					namedCheck(part, value, options, `type::${type.name}`) ??
-						`SurrealSchema.Rule.field(${json(type.name)}, ${json(text)}, (value) => ${rule.code})`,
+						`SurrealSchema.Rule.field(${json(type.name)}, ${json(text)}, ${rule.predicate ?? `(value) => ${rule.code}`})`,
 				);
 				rules.push({ ...base, text, place: 'field', ast: part });
 			} catch (error) {

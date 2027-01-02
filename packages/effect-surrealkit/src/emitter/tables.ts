@@ -1146,9 +1146,10 @@ const printRowRules = (
 		lines: [
 			'/** The rules that read more than their own field, asked of a whole row. */',
 			'const rules = {',
-			...rules.map(
-				({ rule, key }) =>
-					`\t${propertyKey(key)}: (${parametersOf(rule.code ?? '')}): boolean => ${rule.code},`,
+			...rules.map(({ rule, key }) =>
+				rule.predicate !== undefined
+					? `\t${propertyKey(key)}: ${rule.predicate},`
+					: `\t${propertyKey(key)}: (${parametersOf(rule.code ?? '')}): boolean => ${rule.code},`,
 			),
 			'} as const;',
 			'',
