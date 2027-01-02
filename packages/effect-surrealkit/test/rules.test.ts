@@ -5,7 +5,7 @@
  */
 import { Effect, Schema } from 'effect';
 import * as SurrealSchema from 'effect-surrealkit';
-import { RecordId } from 'surrealdb';
+import { Decimal, RecordId } from 'surrealdb';
 import { describe, expect, it } from 'vitest';
 import { IdRegistry, ModuleScope } from '../src/emitter/context.js';
 import {
@@ -17,6 +17,7 @@ import {
 	decisionCount,
 	limitsOf,
 	parseRule,
+	portablePattern,
 	splitRule,
 } from '../src/emitter/rule.js';
 import { planDocument } from '../src/emitter/rules.js';
@@ -766,5 +767,66 @@ describe('predicate combinators for complex ASSERT rules', () => {
 			const ops = body.match(/&&|\|\|/g) ?? [];
 			expect(ops.length).toBeLessThanOrEqual(8);
 		}
+	});
+
+	it('orders number fields against ints, floats, Decimals, and non-finite values', async () => {
+		const out = await Effect.runPromise(
+			generate(
+				documentOf({
+					path: 'duration',
+					kind: { kind: 'number' },
+					assert: '$value >= 0 AND $value <= 86400',
+				}),
+				{ store: 'num' },
+			),
+		);
+		const file = out.files.find((f) => f.path === 't.ts')?.content ?? '';
+		expect(file).toContain('SurrealSchema.Rule.ge(value, 0)');
+		expect(file).toContain('SurrealSchema.Rule.le(value, 86400)');
+		expect(SurrealSchema.Rule.ge(new Decimal('1.5'), 0)).toBe(true);
+		expect(SurrealSchema.Rule.ge(new Decimal('-0.1'), 0)).toBe(false);
+		expect(SurrealSchema.Rule.le(new Decimal('86400.0'), 86400)).toBe(true);
+		expect(SurrealSchema.Rule.le(Number.NaN, 86400)).toBe(false);
+		expect(SurrealSchema.Rule.le(Number.POSITIVE_INFINITY, 86400)).toBe(
+			false,
+		);
+		expect(SurrealSchema.Rule.ge(Number.NEGATIVE_INFINITY, 0)).toBe(false);
+		expect(SurrealSchema.Rule.gt(Number.NaN, new Decimal('1e100'))).toBe(
+			true,
+		);
+		expect(SurrealSchema.Rule.eq(Number.NaN, Number.NaN)).toBe(true);
+		expect(
+			SurrealSchema.Rule.gt(
+				Number.POSITIVE_INFINITY,
+				new Decimal('1e100'),
+			),
+		).toBe(true);
+		expect(
+			SurrealSchema.Rule.lt(
+				Number.NEGATIVE_INFINITY,
+				new Decimal('-1e100'),
+			),
+		).toBe(true);
+	});
+
+	it('translates Unicode \\x{...} and ASCII \\xHH regex escapes while refusing non-ASCII bytes and surrogates', async () => {
+		const ws =
+			'^[\\x{0009}-\\x{000D}\\x{0020}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]|[\\x{0009}-\\x{000D}\\x{0020}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]$';
+		const out = await Effect.runPromise(
+			generate(
+				documentOf({
+					path: 'label',
+					kind: { kind: 'string' },
+					assert: `!string::matches($value, '${ws.replaceAll('\\', '\\\\')}')`,
+				}),
+				{ store: 'rx' },
+			),
+		);
+		const file = out.files.find((f) => f.path === 't.ts')?.content ?? '';
+		expect(file).toContain('\\u{0009}-\\u{000D}');
+		expect(file).toContain('\\u{FEFF}');
+		expect(portablePattern('\\x20')).toBe('\\x20');
+		expect(() => portablePattern('\\xFF')).toThrow(/\\xFF/);
+		expect(() => portablePattern('\\x{D800}')).toThrow(/\\x\{D800\}/);
 	});
 });
