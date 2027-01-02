@@ -24,6 +24,8 @@ import {
 	LoanFields,
 	LoanMerge,
 	LoanTable,
+	ParcelFields,
+	ParcelJsonFields,
 	Shelf,
 	ShelfCreate,
 } from './golden/rules/index.js';
@@ -116,6 +118,32 @@ const type = (name: string, kind: unknown, ...asserts: string[]) => ({
 	optional: false,
 	asserts,
 	permissions: true,
+});
+
+describe('ALLINSIDE', () => {
+	it('checks every element of native and JSON string arrays', () => {
+		for (const labels of [ParcelFields.labels, ParcelJsonFields.labels]) {
+			const accepts = Schema.is(labels);
+			expect(accepts([])).toBe(true);
+			expect(accepts(['fragile', 'express', 'fragile'])).toBe(true);
+			expect(accepts(['express', 'other'])).toBe(false);
+			expect(accepts(['Express'])).toBe(false);
+		}
+	});
+
+	it.each([
+		[string, '$value ALLINSIDE ["x"]'],
+		[{ kind: 'array', item: int }, '$value ALLINSIDE [1, 2]'],
+		[{ kind: 'array', item: string }, '$value ALLINSIDE ["x", 1]'],
+		[{ kind: 'array', item: string }, '$value ALLINSIDE [b]'],
+		[{ kind: 'array', item: string }, '$value ALLINSIDE $value'],
+	])('refuses an unproven membership test on %j in %s', async (kind, assert) => {
+		const document = documentOf(
+			{ path: 'a', kind, assert },
+			{ path: 'b', kind: string },
+		);
+		expect(await refusal(document)).toContain('ALLINSIDE');
+	});
 });
 
 describe('exact types', () => {

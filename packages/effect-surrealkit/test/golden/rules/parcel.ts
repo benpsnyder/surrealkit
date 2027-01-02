@@ -21,6 +21,7 @@ export const ParcelFields = {
 	counts: Schema.Array(Schema.UndefinedOr(SurrealSchema.Int.check(Schema.isGreaterThan(1)))),
 	filled: SurrealSchema.Int,
 	hint: Schema.Struct({ kind: SurrealSchema.String }),
+	labels: Schema.Array(SurrealSchema.String).check(SurrealSchema.Rule.field("labels", "$value ALLINSIDE ['fragile', 'express']", (value) => SurrealSchema.Rule.all(value, (each) => SurrealSchema.Rule.inside(each, ["fragile", "express"])))),
 	least: SurrealSchema.Int,
 	maker: SurrealSchema.String,
 	name: SurrealSchema.String,
@@ -57,6 +58,7 @@ export const Parcel = Schema.Struct({
 	filled: ParcelFields.filled,
 	grade: Schema.Literals(["a", "b"]),
 	hint: Schema.optionalKey(ParcelFields.hint),
+	labels: ParcelFields.labels,
 	least: ParcelFields.least,
 	maker: ParcelFields.maker,
 	marks: Schema.Struct({
@@ -94,6 +96,7 @@ export const ParcelCreate = Schema.Struct({
 	filled: ParcelFields.filled,
 	grade: SurrealSchema.String,
 	hint: SurrealSchema.createKey(ParcelFields.hint),
+	labels: SurrealSchema.createKey(ParcelFields.labels),
 	least: ParcelFields.least,
 	maker: ParcelFields.maker,
 	marks: Schema.Struct({
@@ -121,6 +124,7 @@ export const ParcelMerge = Schema.Struct({
 	filled: Schema.optionalKey(ParcelFields.filled),
 	grade: Schema.optionalKey(SurrealSchema.String),
 	hint: Schema.optional(ParcelFields.hint),
+	labels: Schema.optionalKey(ParcelFields.labels),
 	least: Schema.optionalKey(ParcelFields.least),
 	marks: Schema.optionalKey(Schema.Struct({
 		held: Schema.optionalKey(SurrealSchema.SetOf(SurrealSchema.String)),
@@ -147,6 +151,7 @@ export const ParcelContent = Schema.Struct({
 	filled: ParcelFields.filled,
 	grade: SurrealSchema.String,
 	hint: Schema.optionalKey(ParcelFields.hint),
+	labels: ParcelFields.labels,
 	least: ParcelFields.least,
 	marks: Schema.Struct({
 		held: SurrealSchema.SetOf(SurrealSchema.String),
@@ -186,6 +191,7 @@ export const ParcelTable = SurrealSchema.table({
 		filled: { select: "required", create: "required", merge: "optional", content: "required" },
 		grade: { select: "required", create: "required", merge: "optional", content: "required" },
 		hint: { select: "optional", create: "optional", merge: "removable", content: "optional" },
+		labels: { select: "required", create: "optional", merge: "optional", content: "required" },
 		least: { select: "required", create: "required", merge: "optional", content: "required" },
 		maker: { select: "required", create: "required", merge: "excluded", content: "excluded" },
 		marks: { select: "required", create: "required", merge: "optional", content: "required" },
@@ -216,6 +222,9 @@ export const ParcelTable = SurrealSchema.table({
 		grade: { select: true, create: true, update: true },
 		hint: { select: true, create: true, update: true, fields: {
 			kind: { select: true, create: true, update: true },
+		} },
+		labels: { select: true, create: true, update: true, fields: {
+			"*": { select: true, create: true, update: true },
 		} },
 		least: { select: true, create: true, update: true },
 		maker: { select: true, create: true, update: true },
@@ -251,6 +260,7 @@ export const ParcelJsonFields = {
 	filled: SurrealSchema.Int,
 	grade: Schema.Literals(["a", "b"]),
 	hint: Schema.Struct({ kind: SurrealSchema.String }),
+	labels: Schema.Array(SurrealSchema.String).check(SurrealSchema.Rule.field("labels", "$value ALLINSIDE ['fragile', 'express']", (value) => SurrealSchema.Rule.all(value, (each) => SurrealSchema.Rule.inside(each, ["fragile", "express"])))),
 	least: SurrealSchema.Int,
 	maker: SurrealSchema.String,
 	marks: Schema.Struct({
@@ -277,6 +287,7 @@ export const ParcelFromJson = Schema.Struct({
 	filled: ParcelJsonFields.filled,
 	grade: ParcelJsonFields.grade,
 	hint: Schema.optionalKey(ParcelJsonFields.hint),
+	labels: ParcelJsonFields.labels,
 	least: ParcelJsonFields.least,
 	maker: ParcelJsonFields.maker,
 	marks: ParcelJsonFields.marks,

@@ -161,6 +161,7 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 				'grade',
 				'hint.kind',
 				'id',
+				'labels',
 				'marks.held.*',
 				'name',
 				'share',
@@ -366,6 +367,10 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 		[{ hint: undefined }, true],
 		[{ hint: { kind: 'abcd' } }, false],
 		[{ boxes: [{ kind: 'abc' }, { kind: 'abcd' }] }, false],
+		[{ labels: [] }, true],
+		[{ labels: ['express', 'fragile', 'express'] }, true],
+		[{ labels: ['fragile', 'other'] }, false],
+		[{ labels: ['Express'] }, false],
 		[{ colours: new Set(['red', 'turquoise']) }, false],
 		[{ marks: { held: new Set(['a', 'box']) } }, false],
 		[{ counts: [undefined, 1] }, false],
@@ -428,6 +433,7 @@ describe.skipIf(!engineConfigured)('rules, engine and codec', () => {
 
 			const { maker: _, ...content } = {
 				...parcel,
+				labels: [],
 				weight: 5,
 				buyer: 'x',
 			};

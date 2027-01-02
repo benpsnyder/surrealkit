@@ -3,7 +3,7 @@
 /** What these modules were generated from, and how. */
 export const manifest = {
 	store: "rules",
-	semanticDigest: "sha256:098b3c1e8a5e35c95ce40c8f2a4ac3de52a4ecd3b2a7c6a30d7305ba9b9b950d",
+	semanticDigest: "sha256:b27e8bc8c2d81cb7340dd31d20b4bb630668bb595af3f68c563a4f4582d3dfd4",
 	emitter: { name: "effect-surrealkit", version: "1.0.0-rc.13" },
 	profile: { int: "safe-number", datetime: "sdk" },
 	peers: { effect: "4.2.1", surrealdb: "3.0.0-alpha.14" },

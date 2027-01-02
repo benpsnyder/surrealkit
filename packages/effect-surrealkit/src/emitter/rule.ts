@@ -42,6 +42,7 @@ type Binary =
 	| '>'
 	| '>='
 	| 'INSIDE'
+	| 'ALLINSIDE'
 	| 'NOTINSIDE'
 	| 'CONTAINS'
 	| '+'
@@ -221,7 +222,9 @@ const tokenize = (text: string): Token[] => {
 			before !== undefined &&
 			(['num', 'str', 'typed', 'var', 'name'].includes(before.k) ||
 				(before.k === 'word' &&
-					!/^(AND|OR|IN|INSIDE|NOTINSIDE)$/i.test(before.v)) ||
+					!/^(AND|OR|IN|INSIDE|ALLINSIDE|NOTINSIDE)$/i.test(
+						before.v,
+					)) ||
 				before.v === ')' ||
 				before.v === ']');
 		if (char === '/' && !operand) {
@@ -313,6 +316,7 @@ const RELATION: Readonly<Record<string, Binary>> = {
 	'>=': '>=',
 	IN: 'INSIDE',
 	INSIDE: 'INSIDE',
+	ALLINSIDE: 'ALLINSIDE',
 	NOTINSIDE: 'NOTINSIDE',
 	NOT: 'NOTINSIDE',
 	CONTAINS: 'CONTAINS',
@@ -694,6 +698,7 @@ const LEVEL: Readonly<Record<Binary, number>> = {
 	'>': 5,
 	'>=': 5,
 	INSIDE: 5,
+	ALLINSIDE: 5,
 	NOTINSIDE: 5,
 	CONTAINS: 5,
 	'+': 6,
@@ -1948,6 +1953,25 @@ class Compiler {
 					js: `(${l.js} ?? ${r.js})`,
 					kind: unionOf([...kept, r.kind]),
 				};
+			}
+			case 'ALLINSIDE': {
+				const list = this.value(ast.l);
+				if (
+					list.kind.kind !== 'array' ||
+					list.kind.item.kind !== 'string' ||
+					ast.r.t !== 'list' ||
+					!ast.r.items.every(
+						(item) => item.t === 'lit' && item.type === 'string',
+					)
+				) {
+					return grammar(
+						'ALLINSIDE requires an array<string> and a list of string literals',
+					);
+				}
+				const choices = this.value(ast.r);
+				return this.bool(
+					`SurrealSchema.Rule.all(${list.js}, (each) => SurrealSchema.Rule.inside(each, ${choices.js}))`,
+				);
 			}
 			case 'INSIDE':
 			case 'NOTINSIDE':
