@@ -13,7 +13,12 @@ import {
 	type SurrealFunction,
 } from '../src/emitter/document.js';
 import { formatReport, generate, report } from '../src/emitter/index.js';
-import { limitsOf, parseRule } from '../src/emitter/rule.js';
+import {
+	decisionCount,
+	limitsOf,
+	parseRule,
+	splitRule,
+} from '../src/emitter/rule.js';
 import { planDocument } from '../src/emitter/rules.js';
 import { printTable } from '../src/emitter/tables.js';
 import { readJson, rulesPath } from './documents.js';
@@ -676,5 +681,90 @@ describe('report', () => {
 		expect(result.problems.map((p) => p.exception)).toEqual([
 			{ field: 't.a', type: 'any' },
 		]);
+	});
+});
+
+describe('predicate combinators for complex ASSERT rules', () => {
+	it('evaluates Rule.allOf and Rule.anyOf with short-circuit semantics', () => {
+		const calls: string[] = [];
+		const record = (name: string, out: boolean) => (_value: unknown) => {
+			calls.push(name);
+			return out;
+		};
+		expect(
+			SurrealSchema.Rule.allOf(
+				record('a', true),
+				record('b', false),
+				record('c', true),
+			)({}),
+		).toBe(false);
+		expect(calls).toEqual(['a', 'b']);
+		calls.length = 0;
+		expect(
+			SurrealSchema.Rule.anyOf(
+				record('x', false),
+				record('y', true),
+				record('z', false),
+			)({}),
+		).toBe(true);
+		expect(calls).toEqual(['x', 'y']);
+	});
+
+	it('keeps a compound XOR ASSERT as one check using Rule.anyOf/Rule.allOf', async () => {
+		const names = Array.from({ length: 5 }, (_, i) => `a${i}`);
+		const others = Array.from({ length: 5 }, (_, i) => `b${i}`);
+		const branchA = [
+			'$value.kind = NONE',
+			...names.map((k) => `$value.${k} != NONE`),
+			...others.map((k) => `$value.${k} = NONE`),
+		].join(' AND ');
+		const branchB = [
+			"$value.kind = 'alt'",
+			...names.map((k) => `$value.${k} = NONE`),
+			...others.map((k) => `$value.${k} != NONE`),
+		].join(' AND ');
+		const expr = `((${branchA}) OR (${branchB}))`;
+		const ast = parseRule(expr);
+		expect(decisionCount(ast)).toBeGreaterThan(8);
+		expect(splitRule(ast)).toHaveLength(1);
+
+		const fields = [
+			{
+				path: 'p',
+				kind: { kind: 'object' },
+				assert: expr,
+			},
+			{
+				path: 'p.kind',
+				optional: true,
+				kind: { kind: 'string' },
+			},
+			...names.map((k) => ({
+				path: `p.${k}`,
+				optional: true,
+				kind: { kind: 'string' },
+			})),
+			...others.map((k) => ({
+				path: `p.${k}`,
+				optional: true,
+				kind: { kind: 'string' },
+			})),
+		];
+		const out = await Effect.runPromise(
+			generate(documentOf(...fields), { store: 'comb' }),
+		);
+		const file = out.files.find((f) => f.path === 't.ts')?.content ?? '';
+		expect(file).toContain('SurrealSchema.Rule.anyOf(');
+		expect(file).toContain('SurrealSchema.Rule.allOf(');
+		expect(file.match(/SurrealSchema\.Rule\.field\("p",/g)).toHaveLength(
+			// Once each on T, TCreate, TContent, and TJsonFields.
+			4,
+		);
+		// Every generated arrow predicate stays well under cyclomatic complexity 10.
+		for (const match of file.matchAll(/=>\s*([^\n]+)/g)) {
+			const body = match[1] ?? '';
+			const ops = body.match(/&&|\|\|/g) ?? [];
+			expect(ops.length).toBeLessThanOrEqual(8);
+		}
 	});
 });

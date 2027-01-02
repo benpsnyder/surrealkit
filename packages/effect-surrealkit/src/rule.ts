@@ -360,6 +360,41 @@ export const any = (
 	holds: (item: unknown) => boolean,
 ): boolean => array(value).some((item) => holds(item));
 
+type FieldPredicate = (value: unknown) => boolean;
+type RowPredicate = (value: unknown, row: unknown) => boolean;
+
+/** Evaluates every predicate in order with short-circuit AND semantics. */
+export function allOf(
+	...predicates: ReadonlyArray<FieldPredicate>
+): FieldPredicate;
+export function allOf(...predicates: ReadonlyArray<RowPredicate>): RowPredicate;
+export function allOf(
+	...predicates: ReadonlyArray<RowPredicate>
+): RowPredicate {
+	return (value, row) => {
+		for (const predicate of predicates) {
+			if (!predicate(value, row)) return false;
+		}
+		return true;
+	};
+}
+
+/** Evaluates predicates in order with short-circuit OR semantics. */
+export function anyOf(
+	...predicates: ReadonlyArray<FieldPredicate>
+): FieldPredicate;
+export function anyOf(...predicates: ReadonlyArray<RowPredicate>): RowPredicate;
+export function anyOf(
+	...predicates: ReadonlyArray<RowPredicate>
+): RowPredicate {
+	return (value, row) => {
+		for (const predicate of predicates) {
+			if (predicate(value, row)) return true;
+		}
+		return false;
+	};
+}
+
 const integer = (value: unknown): bigint =>
 	typeof value === 'bigint'
 		? value
