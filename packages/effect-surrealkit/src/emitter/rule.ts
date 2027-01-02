@@ -1266,7 +1266,7 @@ export const portablePattern = (pattern: string): string => {
 			if (/[&~-]/.test(char) && next === char)
 				refuse(`\`${char}${char}\` inside a class`);
 			if (char === ']') inClass = false;
-			out += char === '/' ? '\\/' : char;
+			out += char;
 		} else if (char === '[') {
 			inClass = true;
 			out += char;

@@ -247,6 +247,17 @@ describe('exact types', () => {
 });
 
 describe('rules', () => {
+	it('only escapes slash delimiters outside a character class', async () => {
+		const text = await generated(
+			documentOf({
+				path: 'path',
+				kind: string,
+				assert: "string::matches($value, '^[/]a/[^/]+$')",
+			}),
+		);
+		expect(text).toContain('Schema.isPattern(/^[/]a\\/[^/]+$/u)');
+	});
+
 	const sleepingField = (assert: string, optional = true) =>
 		documentOf(
 			{ path: 'a', kind: string, optional, assert },
