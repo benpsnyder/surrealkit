@@ -183,11 +183,17 @@ const compareNumber = (
 	a: number | bigint | Decimal,
 	b: number | bigint | Decimal,
 ): number => {
+	// NaN equals itself and is the greatest number; infinities order outside every finite Decimal.
+	const [x, y] = [
+		typeof a === 'number' && Number.isNaN(a),
+		typeof b === 'number' && Number.isNaN(b),
+	];
+	if (x || y) return Number(x) - Number(y);
+	if (typeof a === 'number' && !Number.isFinite(a))
+		return typeof b === 'number' && a === b ? 0 : a > 0 ? 1 : -1;
+	if (typeof b === 'number' && !Number.isFinite(b)) return b > 0 ? -1 : 1;
 	if (a instanceof Decimal || b instanceof Decimal)
 		return toDecimal(a).compare(toDecimal(b));
-	// NaN equals itself and is the greatest number.
-	const [x, y] = [Number.isNaN(a), Number.isNaN(b)];
-	if (x || y) return Number(x) - Number(y);
 	return a < b ? -1 : a > b ? 1 : 0;
 };
 

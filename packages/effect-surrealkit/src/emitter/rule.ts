@@ -1298,6 +1298,30 @@ export const portablePattern = (pattern: string): string => {
 			const lower = next.toLowerCase();
 			if (known[lower] !== undefined)
 				refuse(`\`\\${next}\``, known[lower]);
+			if (next === 'x') {
+				if (pattern[i + 2] === '{') {
+					const end = pattern.indexOf('}', i + 3);
+					const hex = end === -1 ? '' : pattern.slice(i + 3, end);
+					if (end === -1 || !/^[0-9A-Fa-f]{1,6}$/.test(hex))
+						refuse('`\\x{...}`');
+					const cp = Number.parseInt(hex, 16);
+					if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+						refuse(`\`\\x{${hex}}\``);
+					out += `\\u{${hex}}`;
+					i = end;
+					continue;
+				}
+				const hex = pattern.slice(i + 2, i + 4);
+				if (
+					/^[0-9A-Fa-f]{2}$/.test(hex) &&
+					Number.parseInt(hex, 16) <= 0x7f
+				) {
+					out += `\\x${hex}`;
+					i += 3;
+					continue;
+				}
+				refuse(`\`\\x${hex}\``);
+			}
 			if (
 				!/[$^\\.*+?()[\]{}|/nrt]/.test(next) &&
 				!(inClass && next === '-')
@@ -1683,6 +1707,7 @@ class Compiler {
 				case 'int':
 				case 'float':
 				case 'decimal':
+				case 'number':
 				case 'string':
 				case 'duration':
 				case 'uuid':
@@ -1744,7 +1769,10 @@ class Compiler {
 				this.comparable(r, !equality);
 			}
 			const kinds = new Set([l, r].flatMap(({ kind }) => leaves(kind)));
-			if (kinds.has('float') && kinds.has('decimal'))
+			if (
+				(kinds.has('float') || kinds.has('number')) &&
+				kinds.has('decimal')
+			)
 				return grammar('it compares a float with a decimal');
 			if (
 				!equality &&
